@@ -135,6 +135,9 @@ const RoundManager = {
     this.respawnAllEnemies();
     BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
     p.updateHud();
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost && NetworkManager.conn?.open) {
+      NetworkManager.timeSyncTimer = 0;
+    }
   },
 
   renderMapMenu() {
@@ -168,6 +171,9 @@ const RoundManager = {
     const { scene, enemies } = this.ctx;
     enemies.forEach(en => scene.remove(en));
     enemies.length = 0;
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) {
+      return;
+    }
     for (let i = 0; i < this.botCount; i++) {
       spawnEnemyUnit(scene, enemies, this.currentMapData, this.enemyTeam);
     }
@@ -297,12 +303,13 @@ const RoundManager = {
       return false;
     }
 
+    const isNetClient = typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost;
     const buyMenuOpen = document.getElementById('buyMenu')?.style.display === 'block';
-    if (!BombSystem.planted) {
+
+    if (!BombSystem.planted && !isNetClient) {
       this.roundTimer -= dt;
       if (this.roundTimer <= 0) {
         if (buyMenuOpen) PlayerController.toggleBuyMenu(false);
-        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) return false;
         this.endRound('CT', 'Vypršel čas kola (02:00)!');
         return true;
       }

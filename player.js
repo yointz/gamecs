@@ -150,19 +150,31 @@ const PlayerController = {
     setTimeout(() => { this.ctx.scene.remove(line); geo.dispose(); mat.dispose(); }, 65);
   },
 
+  spawnNetworkGrenade(gType, x, y, z, vx, vy, vz) {
+    const col = gType === 'flash' ? 0x38bdf8 : (gType === 'smoke' ? 0x94a3b8 : 0x15803d);
+    const gMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshLambertMaterial({ color: col }));
+    gMesh.position.set(x, y, z);
+    gMesh.userData = { type: gType, vel: new THREE.Vector3(vx, vy, vz), timer: gType === 'flash' ? 1.8 : 2.2 };
+    this.ctx.scene.add(gMesh);
+    this.ctx.activeGrenades.push(gMesh);
+  },
+
   throwGrenade(gType) {
     if (this.curWep.ammo <= 0) return;
     this.curWep.ammo--;
     this.updateHud();
 
-    const col = gType === 'flash' ? 0x38bdf8 : (gType === 'smoke' ? 0x94a3b8 : 0x15803d);
-    const gMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshLambertMaterial({ color: col }));
-    gMesh.position.copy(this.ctx.camera.position);
+    const pos = this.ctx.camera.position;
+    const vel = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion).multiplyScalar(22).add(new THREE.Vector3(0, 4.5, 0));
+    this.spawnNetworkGrenade(gType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z);
 
-    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion);
-    gMesh.userData = { type: gType, vel: dir.multiplyScalar(22).add(new THREE.Vector3(0, 4.5, 0)), timer: gType === 'flash' ? 1.8 : 2.2 };
-    this.ctx.scene.add(gMesh);
-    this.ctx.activeGrenades.push(gMesh);
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+      NetworkManager.send({
+        type: 'grenade_throw', gType,
+        x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
+        vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
+      });
+    }
 
     if (this.curWep.ammo === 0) {
       const nextNade = this.inventory.at(3).find(g => g.ammo > 0);
@@ -170,6 +182,7 @@ const PlayerController = {
       else this.equipBestAvailable();
     }
   },
+
 
   fireWeapon() {
     if (this.isReloading || this.shootCooldown > 0 || this.curWep.id === 'c4') return;
@@ -233,6 +246,16 @@ const PlayerController = {
         if (hitEnemy.userData.isRemotePlayer && typeof NetworkManager !== 'undefined') {
           const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
           NetworkManager.send({ type: 'hit', dmg: finalDmg, isHead, wep: this.curWep.name });
+          return;
+        }
+
+        // Pokud Klient v Multiplayeru trefí bota, pošle zásah Hostovi (autorita hry)
+        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) {
+          const bIdx = this.ctx.enemies.indexOf(hitEnemy);
+          if (bIdx !== -1) {
+            const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
+            NetworkManager.send({ type: 'bot_hit', idx: bIdx, dmg: finalDmg, isHead, wep: this.curWep.name });
+          }
           return;
         }
 

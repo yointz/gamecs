@@ -13,6 +13,8 @@ const NetworkManager = {
   serverName: '',
   heartbeatTimer: null,
   syncTimer: 0,
+  timeSyncTimer: 0,
+  botSyncTimer: 0,
   remoteMesh: null,
   remoteGunMesh: null,
   remoteTeam: 'T',
@@ -75,9 +77,17 @@ const NetworkManager = {
   // 2. PŘIPOJENÍ K SERVERU (KLIENT)
   joinGame(targetPeerId) {
     if (!targetPeerId || typeof Peer === 'undefined') return;
+    if (this.myId && targetPeerId === this.myId) {
+      this.updateNetStatus('⚠️ Tohle je tvůj vlastní server!');
+      return;
+    }
     this.disconnect();
     this.peer = new Peer();
     this.isHost = false;
+
+    this.peer.on('error', (err) => {
+      this.updateNetStatus(`🔴 Chyba spojení: ${err.type || 'Server neodpovídá'}`);
+    });
 
     this.peer.on('open', (id) => {
       this.myId = id;
@@ -104,7 +114,12 @@ const NetworkManager = {
           hostTeam: RoundManager.playerTeam,
           botCount: RoundManager.botCount,
           ctRounds: RoundManager.ctRounds,
-          tRounds: RoundManager.tRounds
+          tRounds: RoundManager.tRounds,
+          timer: RoundManager.roundTimer,
+          gameState: RoundManager.gameState,
+          c4Planted: BombSystem.planted,
+          c4Timer: BombSystem.timer,
+          c4Pos: BombSystem.bombMesh ? { x: BombSystem.bombMesh.position.x, y: BombSystem.bombMesh.position.y, z: BombSystem.bombMesh.position.z } : null
         });
         return;
       }
@@ -178,9 +193,57 @@ const NetworkManager = {
       RoundManager.changeBotCount(msg.botCount);
       RoundManager.ctRounds = msg.ctRounds || 0;
       RoundManager.tRounds = msg.tRounds || 0;
+      if (typeof msg.timer === 'number') RoundManager.roundTimer = msg.timer;
       HudEngine.updateRoundScore(RoundManager.ctRounds, RoundManager.tRounds);
       this.spawnRemotePlayer(msg.hostTeam);
       RoundManager.joinActiveMatchAsSpectator();
+      if (msg.c4Planted && msg.c4Pos && typeof BombSystem !== 'undefined') {
+        BombSystem.receiveNetworkPlant(this.ctx.scene, msg.c4Pos.x, msg.c4Pos.y, msg.c4Pos.z, msg.c4Timer);
+      }
+    }
+
+    if (msg.type === 'time_sync' && !this.isHost) {
+      if (typeof msg.timer === 'number') RoundManager.roundTimer = msg.timer;
+      if (msg.state && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY') {
+        if (RoundManager.gameState === 'FREEZE' && msg.state === 'PLAYING') HudEngine.hideBanner();
+        RoundManager.gameState = msg.state;
+      }
+      if (typeof msg.ctRounds === 'number' && typeof msg.tRounds === 'number') {
+        RoundManager.ctRounds = msg.ctRounds;
+        RoundManager.tRounds = msg.tRounds;
+        HudEngine.updateRoundScore(msg.ctRounds, msg.tRounds);
+      }
+      if (msg.c4Planted && typeof msg.c4Timer === 'number') BombSystem.timer = msg.c4Timer;
+    }
+
+    if (msg.type === 'c4_plant' && typeof BombSystem !== 'undefined') {
+      BombSystem.receiveNetworkPlant(this.ctx.scene, msg.x, msg.y, msg.z, 35.0);
+    }
+
+    if (msg.type === 'c4_defuse') {
+      RoundManager.endRound('CT', 'Bomba byla zneškodněna!', true);
+    }
+
+    if (msg.type === 'grenade_throw' && typeof PlayerController !== 'undefined') {
+      PlayerController.spawnNetworkGrenade(msg.gType, msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz);
+    }
+
+    if (msg.type === 'bots_sync' && !this.isHost && typeof syncNetworkBots === 'function') {
+      syncNetworkBots(this.ctx.scene, RoundManager.ctx.enemies, msg.bots || []);
+    }
+
+    if (msg.type === 'bot_hit' && this.isHost) {
+      const bot = RoundManager.ctx.enemies[msg.idx];
+      if (bot && bot.userData.hp > 0) {
+        bot.userData.hp -= msg.dmg;
+        if (bot.userData.hp <= 0) {
+          HudEngine.addKillFeed('Kámoš', this.remoteTeam, msg.wep || 'Zbraň', bot.userData.name || 'Bot', bot.userData.team, msg.isHead);
+          BombSystem.onEnemyKilled(this.ctx.scene, bot);
+          this.ctx.scene.remove(bot);
+          RoundManager.ctx.enemies.splice(msg.idx, 1);
+          RoundManager.checkTeamElimination();
+        }
+      }
     }
 
     if (msg.type === 'state' && this.remoteMesh) {
@@ -196,11 +259,7 @@ const NetworkManager = {
 
     if (msg.type === 'shoot') {
       AudioEngine.playShoot(msg.freq || 160);
-      PlayerController.spawnTracer(
-        new THREE.Vector3(msg.sx, msg.sy, msg.sz),
-        new THREE.Vector3(msg.ex, msg.ey, msg.ez),
-        0xef4444
-      );
+      PlayerController.spawnTracer(new THREE.Vector3(msg.sx, msg.sy, msg.sz), new THREE.Vector3(msg.ex, msg.ey, msg.ez), 0xef4444);
     }
 
     if (msg.type === 'hit') {
@@ -214,7 +273,6 @@ const NetworkManager = {
       }
       PlayerController.hp = Math.max(0, PlayerController.hp - dmg);
       PlayerController.updateHud();
-
       if (PlayerController.hp <= 0) {
         HudEngine.addKillFeed('Kámoš', this.remoteTeam, msg.wep || 'Zbraň', 'Ty', RoundManager.playerTeam, msg.isHead);
         PlayerController.enterDeathSpectator('Zabil tě kámoš!');
@@ -226,9 +284,10 @@ const NetworkManager = {
     }
   },
 
-  // Odesílání vlastní pozice a stavu života 30x za sekundu
+  // Odesílání vlastní pozice (30Hz), času kola (1Hz od Hosta) a pozic botů (15Hz od Hosta)
   update(dt) {
     if (!this.conn || !this.conn.open) return;
+
     this.syncTimer -= dt;
     if (this.syncTimer <= 0) {
       this.syncTimer = 0.033;
@@ -242,6 +301,40 @@ const NetworkManager = {
         ry: +cam.rotation.y.toFixed(3),
         crouch: PlayerController.eyeHeight < 1.3
       });
+    }
+
+    if (this.isHost) {
+      this.timeSyncTimer -= dt;
+      if (this.timeSyncTimer <= 0) {
+        this.timeSyncTimer = 1.0;
+        this.send({
+          type: 'time_sync',
+          timer: +RoundManager.roundTimer.toFixed(1),
+          state: RoundManager.gameState,
+          ctRounds: RoundManager.ctRounds,
+          tRounds: RoundManager.tRounds,
+          c4Planted: BombSystem.planted,
+          c4Timer: +BombSystem.timer.toFixed(1)
+        });
+      }
+
+      this.botSyncTimer -= dt;
+      if (this.botSyncTimer <= 0) {
+        this.botSyncTimer = 0.066;
+        const enemies = RoundManager.ctx?.enemies || [];
+        this.send({
+          type: 'bots_sync',
+          bots: enemies.map(en => ({
+            x: +en.position.x.toFixed(2),
+            y: +en.position.y.toFixed(2),
+            z: +en.position.z.toFixed(2),
+            ry: +en.rotation.y.toFixed(2),
+            hp: en.userData.hp,
+            team: en.userData.team,
+            name: en.userData.name
+          }))
+        });
+      }
     }
   },
 

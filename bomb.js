@@ -144,6 +144,18 @@ const BombSystem = {
     HudEngine.setC4StatusText('');
   },
 
+  receiveNetworkPlant(scene, x, y, z, timerLeft = 35.0) {
+    if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
+    if (this.bombMesh) { scene.remove(this.bombMesh); this.bombMesh = null; }
+    this.planted = true;
+    this.carrier = null;
+    this.timer = timerLeft;
+    this.bombMesh = this.createC4Model();
+    this.bombMesh.position.set(x, y, z);
+    scene.add(this.bombMesh);
+    AudioEngine.playBeep(1200);
+  },
+
   resetRound(scene, mapName, playerTeam, enemies, customSites = []) {
     this.clearVisuals(scene);
 
@@ -217,10 +229,14 @@ const BombSystem = {
       } else {
         this.planted = true;
         this.carrier = null;
+        const py = tgt.y + 0.08;
         this.bombMesh = this.createC4Model();
-        this.bombMesh.position.set(tgt.x, tgt.y + 0.08, tgt.z);
+        this.bombMesh.position.set(tgt.x, py, tgt.z);
         scene.add(this.bombMesh);
         AudioEngine.playBeep(1200);
+        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+          NetworkManager.send({ type: 'c4_plant', x: +tgt.x.toFixed(2), y: +py.toFixed(2), z: +tgt.z.toFixed(2) });
+        }
       }
     }
 
@@ -236,12 +252,16 @@ const BombSystem = {
           if (this.progress >= 1) {
             this.planted = true;
             this.carrier = null;
+            const py = site.pos.y + 0.08;
             this.bombMesh = this.createC4Model();
-            this.bombMesh.position.set(camera.position.x, site.pos.y + 0.08, camera.position.z);
+            this.bombMesh.position.set(camera.position.x, py, camera.position.z);
             scene.add(this.bombMesh);
             this.progress = 0;
             AudioEngine.playBeep(1200);
-            PlayerController.equipBestAvailable(); // Okamžitě odstraní C4 z ruky hráče
+            PlayerController.equipBestAvailable();
+            if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+              NetworkManager.send({ type: 'c4_plant', x: +camera.position.x.toFixed(2), y: +py.toFixed(2), z: +camera.position.z.toFixed(2) });
+            }
           }
         }
       } else if (playerTeam === 'CT' && this.planted && this.bombMesh && PlayerController.keys.KeyE && camera.position.distanceTo(this.bombMesh.position) < 3.2) {
@@ -251,6 +271,9 @@ const BombSystem = {
         if (this.progress >= 1) {
           this.progress = 0;
           HudEngine.setC4Bar(false);
+          if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+            NetworkManager.send({ type: 'c4_defuse' });
+          }
           endRound('CT', 'Bomba byla zneškodněna!');
           return true;
         }

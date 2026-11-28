@@ -88,8 +88,30 @@ function spawnEnemyUnit(scene, enemies, mapData, enemyTeam = 'T') {
 
 const enemyRay = new THREE.Raycaster();
 
+function syncNetworkBots(scene, enemies, botList) {
+  while (enemies.length > botList.length) {
+    const rem = enemies.pop();
+    scene.remove(rem);
+  }
+  botList.forEach((b, i) => {
+    let mesh = enemies[i];
+    if (!mesh || mesh.userData.team !== b.team) {
+      if (mesh) scene.remove(mesh);
+      mesh = createEnemyModel(b.team);
+      scene.add(mesh);
+      enemies[i] = mesh;
+    }
+    mesh.position.set(b.x, b.y, b.z);
+    mesh.rotation.y = b.ry;
+    mesh.userData.hp = b.hp;
+    mesh.userData.team = b.team;
+    mesh.userData.name = b.name;
+  });
+}
+
 function updateEnemies(dt, ctx) {
   if (typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'PLAYING') return false;
+  if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) return false;
   const { enemies, camera, obstacles, activeSmokes, checkCollision, getFloorHeight, enemyTeam, endRound } = ctx;
 
   for (let en of enemies) {
