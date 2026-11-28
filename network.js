@@ -87,6 +87,7 @@ const NetworkManager = {
     });
   },
 
+  setupConnectionEvents() {
     this.conn.on('open', () => {
       this.isOnline = true;
       this.remoteDead = false;
