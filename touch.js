@@ -180,7 +180,7 @@ const TouchControls = {
 
     document.getElementById('tBtnNextWep').addEventListener('touchstart', (e) => {
       e.preventDefault();
-      const order = [0, 1, 2, 3, 4];
+      const order = [0, 1, 2, 3, 4, 5];
       for (let i = 1; i <= 5; i++) {
         const next = order[(PlayerController.activeSlot + i) % 5];
         if (next === 3 && PlayerController.inventory[3].some(g => g.ammo > 0)) { PlayerController.equipSlot(3); break; }
