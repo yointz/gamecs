@@ -87,13 +87,28 @@ const NetworkManager = {
     });
   },
 
-  setupConnectionEvents() {
     this.conn.on('open', () => {
       this.isOnline = true;
       this.remoteDead = false;
-      this.updateNetStatus(`🟢 Připojeno v Lobby!`);
       const oppTeam = RoundManager.playerTeam === 'CT' ? 'T' : 'CT';
       this.spawnRemotePlayer(oppTeam);
+
+      // Pokud Host už hraje zápas, NEVRACÍME ho do Lobby (zabrání zamrznutí obrazu!)
+      if (this.isHost && RoundManager.gameState !== 'LOBBY' && RoundManager.gameState !== 'MENU') {
+        this.remoteDead = true;
+        if (this.remoteMesh) this.remoteMesh.visible = false;
+        this.send({
+          type: 'join_in_progress',
+          map: RoundManager.currentMapName,
+          hostTeam: RoundManager.playerTeam,
+          botCount: RoundManager.botCount,
+          ctRounds: RoundManager.ctRounds,
+          tRounds: RoundManager.tRounds
+        });
+        return;
+      }
+
+      this.updateNetStatus(`🟢 Připojeno v Lobby!`);
       RoundManager.enterLobby();
 
       const hostControls = document.getElementById('lobbyHostControls');
@@ -153,6 +168,18 @@ const NetworkManager = {
       RoundManager.changeBotCount(msg.botCount);
       this.spawnRemotePlayer(msg.hostTeam);
       RoundManager.startMultiplayerMatch(true);
+    }
+
+    if (msg.type === 'join_in_progress') {
+      const myNewTeam = msg.hostTeam === 'CT' ? 'T' : 'CT';
+      RoundManager.changeMap(msg.map);
+      RoundManager.selectTeam(myNewTeam);
+      RoundManager.changeBotCount(msg.botCount);
+      RoundManager.ctRounds = msg.ctRounds || 0;
+      RoundManager.tRounds = msg.tRounds || 0;
+      HudEngine.updateRoundScore(RoundManager.ctRounds, RoundManager.tRounds);
+      this.spawnRemotePlayer(msg.hostTeam);
+      RoundManager.joinActiveMatchAsSpectator();
     }
 
     if (msg.type === 'state' && this.remoteMesh) {

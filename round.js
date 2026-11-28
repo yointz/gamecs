@@ -90,6 +90,21 @@ const RoundManager = {
     document.body.requestPointerLock();
   },
 
+  joinActiveMatchAsSpectator() {
+    this.gameState = 'PLAYING';
+    this.clearEntities();
+    this.applyTeamSpawns();
+    PlayerController.money = 800;
+    PlayerController.score = 0;
+    PlayerController.armor = 0;
+    this.hasDefuseKit = false;
+    PlayerController.resetToDefaultPistol(this.playerTeam);
+    PlayerController.enterDeathSpectator('Připojeno do hry — hraješ od příštího kola!');
+    const overlay = document.getElementById('overlay');
+    if (overlay) overlay.style.display = 'none';
+    document.body.requestPointerLock();
+  },
+
   startNewRound() {
     this.gameState = 'FREEZE';
     this.freezeTimer = 3.0;
