@@ -108,18 +108,21 @@
       <span style="font-size:12px; color:#94a3b8;">(0 = čisté 1v1 proti kámošovi)</span>
     </div>
 
-    <div onclick="event.stopPropagation()" style="margin-top:10px; background:rgba(15,23,42,0.9); border:1px solid #38bdf8; padding:12px; border-radius:8px; width:440px; max-width:95vw;">
-      <div style="font-weight:bold; color:#38bdf8; margin-bottom:8px;">🌐 ONLINE MULTIPLAYER (GITHUB PAGES P2P)</div>
-      <div style="display:flex; gap:6px; justify-content:center; margin-bottom:8px;">
+    <div onclick="event.stopPropagation()" style="margin-top:10px; background:rgba(15,23,42,0.9); border:1px solid #38bdf8; padding:12px; border-radius:8px; width:460px; max-width:95vw;">
+      <div style="font-weight:bold; color:#38bdf8; margin-bottom:8px;">🌐 ONLINE MULTIPLAYER (BEZ REGISTRACE P2P)</div>
+      <div style="display:flex; gap:6px; justify-content:center; margin-bottom:6px;">
         <input type="text" id="srvNameInput" placeholder="Název serveru (např. CS 1.6 CZ)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1;">
         <button onclick="NetworkManager.hostGame()" style="padding:6px 12px; background:#2563eb; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Založit Server</button>
-        <button onclick="refreshServersUi()" style="padding:6px 12px; background:#10b981; color:#042f2e; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">📋 Server List</button>
+        <button onclick="refreshServersUi()" style="padding:6px 10px; background:#10b981; color:#042f2e; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">📋 List</button>
+      </div>
+      <div style="display:flex; gap:6px; justify-content:center; margin-bottom:6px;">
+        <input type="text" id="joinIdInput" placeholder="ID místnosti od kámoše (např. CS-4821)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1; text-transform:uppercase;">
+        <button onclick="NetworkManager.joinGame(document.getElementById('joinIdInput').value.trim().toUpperCase())" style="padding:6px 12px; background:#f59e0b; color:#000; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Připojit přes ID</button>
+        <button onclick="copyInviteLink()" style="padding:6px 10px; background:#6366f1; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">🔗 Odkaz</button>
       </div>
       <div id="netStatusText" style="font-size:12px; color:#facc15; margin-bottom:6px;">Stav: Offline (Singleplayer)</div>
-      <div id="serverListBox" style="max-height:110px; overflow-y:auto; text-align:left; font-size:12px;"></div>
+      <div id="serverListBox" style="max-height:95px; overflow-y:auto; text-align:left; font-size:12px;"></div>
     </div>
-  </div>
-
 
   <!-- Knihovna Three.js (můžeš ji také uložit lokálně jako three.min.js) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -185,6 +188,19 @@
 
     RoundManager.init({ scene, camera, obstacles, enemies, droppedWeapons });
     NetworkManager.init({ scene, camera });
+
+    window.copyInviteLink = () => {
+      if (!NetworkManager.myId) { alert('Nejdřív klikni na "Založit Server"!'); return; }
+      const url = `${location.origin}${location.pathname}?join=${NetworkManager.myId}`;
+      navigator.clipboard?.writeText(url);
+      alert(`Odkaz zkopírován do schránky! Pošli ho kámošovi:\n${url}`);
+    };
+
+    const autoJoinId = new URLSearchParams(location.search).get('join');
+    if (autoJoinId) {
+      document.getElementById('joinIdInput').value = autoJoinId;
+      setTimeout(() => NetworkManager.joinGame(autoJoinId.toUpperCase()), 600);
+    }
 
     window.refreshServersUi = async () => {
       const box = document.getElementById('serverListBox');
