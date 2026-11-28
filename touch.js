@@ -12,8 +12,9 @@ const TouchControls = {
   isMobileDevice() {
     if (this.mode === 'on') return true;
     if (this.mode === 'off') return false;
-    return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   },
+
 
   init() {
     this.isEnabled = this.isMobileDevice();

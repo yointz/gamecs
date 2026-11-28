@@ -273,12 +273,13 @@ const RoundManager = {
 
   updateTimer(dt) {
     if (this.gameState === 'MENU' || this.gameState === 'LOBBY') {
-      this.menuCamAngle += dt * 0.18;
-      this.ctx.camera.position.set(Math.cos(this.menuCamAngle) * 26, 16, Math.sin(this.menuCamAngle) * 26);
-      this.ctx.camera.lookAt(0, 1, 0);
+      this.menuCamAngle += dt * 0.15;
+      this.ctx.camera.position.set(0, 4.5, 0);
+      this.ctx.camera.rotation.set(-0.18, this.menuCamAngle, 0);
       HudEngine.updateBuyZoneBadge(false, 0);
       return true;
     }
+
 
     if (this.gameState === 'FREEZE') {
       this.freezeTimer -= dt;
