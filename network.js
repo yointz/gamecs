@@ -3,7 +3,7 @@
 const NetworkManager = {
   // Volitelné: Vlož URL své bezplatné Firebase Realtime DB (např. 'https://firebaseio.com')
   // Pokud necháš prázdné '', Server List funguje lokálně v prohlížeči + přes přímý ID kód místnosti
-  LOBBY_API_URL: '',
+  LOBBY_API_URL: 'https://gamecs-4f479-default-rtdb.europe-west1.firebasedatabase.app/servers',
 
   peer: null,
   conn: null,
