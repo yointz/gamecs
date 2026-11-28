@@ -181,6 +181,7 @@
       requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
 
+      if (RoundManager.updateTimer(dt)) return;
       const overlayHidden = document.getElementById('overlay')?.style.display === 'none';
       TouchControls.updateVisibility(overlayHidden && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY');
       PlayerController.update(dt);
