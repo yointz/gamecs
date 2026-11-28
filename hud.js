@@ -172,5 +172,21 @@ const HudEngine = {
     rCtx.lineTo(cx - 4, cy + 4);
     rCtx.closePath();
     rCtx.fill();
+  },
+
+  showBanner(title, subtitle = '', color = '#f59e0b') {
+    const wrap = document.getElementById('roundBanner');
+    if (!wrap) return;
+    wrap.style.display = 'block';
+    wrap.style.borderColor = color;
+    document.getElementById('bannerTitle').style.color = color;
+    document.getElementById('bannerTitle').textContent = title;
+    document.getElementById('bannerSub').textContent = subtitle;
+  },
+
+  hideBanner() {
+    const wrap = document.getElementById('roundBanner');
+    if (wrap) wrap.style.display = 'none';
   }
 };
+

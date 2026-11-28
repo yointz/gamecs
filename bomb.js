@@ -131,7 +131,7 @@ const BombSystem = {
     return g;
   },
 
-  resetRound(scene, mapName, playerTeam, enemies, customSites = []) {
+  clearVisuals(scene) {
     this.planted = false;
     this.timer = 35.0;
     this.progress = 0;
@@ -139,9 +139,13 @@ const BombSystem = {
     this.playerDeadWatching = false;
     if (this.bombMesh) { scene.remove(this.bombMesh); this.bombMesh = null; }
     if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
-
     this.siteMarkers.forEach(m => scene.remove(m));
     this.siteMarkers.length = 0;
+    HudEngine.setC4StatusText('');
+  },
+
+  resetRound(scene, mapName, playerTeam, enemies, customSites = []) {
+    this.clearVisuals(scene);
 
     if (customSites && customSites.length > 0) {
       this.sites = customSites;
@@ -264,12 +268,7 @@ const BombSystem = {
       this.beepTimer -= dt;
       HudEngine.setC4StatusText(`| C4: ${this.timer.toFixed(1)}s`);
 
-      // Pokud hráč za T položil bombu a zemřel, sleduje kamerou tikající C4 z nadhledu
-      if (this.playerDeadWatching && this.bombMesh) {
-        const bp = this.bombMesh.position;
-        camera.position.set(bp.x + 2.8, bp.y + 2.4, bp.z + 2.8);
-        camera.lookAt(bp.x, bp.y + 0.15, bp.z);
-      }
+      // Kameru po smrti hráče nyní řídí univerzální Spectator v PlayerController (Free-Cam / 3rd-Person)
 
       if (this.bombMesh?.userData.updateDisplay) {
         this.bombMesh.userData.updateDisplay(Math.max(0, this.timer).toFixed(1));

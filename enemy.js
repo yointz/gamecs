@@ -89,6 +89,7 @@ function spawnEnemyUnit(scene, enemies, mapData, enemyTeam = 'T') {
 const enemyRay = new THREE.Raycaster();
 
 function updateEnemies(dt, ctx) {
+  if (typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'PLAYING') return false;
   const { enemies, camera, obstacles, activeSmokes, checkCollision, getFloorHeight, enemyTeam, endRound } = ctx;
 
   for (let en of enemies) {
@@ -133,21 +134,12 @@ function updateEnemies(dt, ctx) {
           PlayerController.hp = Math.max(0, PlayerController.hp - dmg);
           PlayerController.updateHud();
 
-          if (PlayerController.hp <= 0) {
+          if (PlayerController.hp <= 0 && !PlayerController.isDead) {
             const pTeam = enemyTeam === 'T' ? 'CT' : 'T';
             HudEngine.addKillFeed(en.userData.name || enemyTeam, enemyTeam, 'Rifle', 'Ty', pTeam, false);
-
-            // Pokud hráč hraje za T a bomba C4 už tiká, kolo nekončí — CT ji musí stihnout zneškodnit
-            if (pTeam === 'T' && BombSystem.planted) {
-              BombSystem.playerDeadWatching = true;
-              PlayerController.setZoom(false);
-              PlayerController.ctx.gunGroup.visible = false;
-              HudEngine.setC4StatusText(`| ZABIL TĚ ${en.userData.name || enemyTeam} — SLEDUJEŠ C4`);
-              return false;
-            }
-
-            endRound(enemyTeam, `Zabil tě ${en.userData.name || enemyTeam}!`);
-            return true;
+            if (pTeam === 'T' && BombSystem.planted) BombSystem.playerDeadWatching = true;
+            PlayerController.enterDeathSpectator(`Zabil tě ${en.userData.name || enemyTeam}!`);
+            return false;
           }
         }
       }

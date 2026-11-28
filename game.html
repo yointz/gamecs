@@ -83,6 +83,10 @@
   <div id="roundHud">CT <span id="scoreCT" style="color:#38bdf8;">0</span> : <span id="scoreT" style="color:#ef4444;">0</span> T <span id="roundTimer" style="margin-left:8px;">| ⏱ 02:00</span> <span id="c4Status" style="color:#f59e0b; margin-left:8px;"></span></div>
   <div id="killfeed"></div>
   <div id="slotBar"></div>
+  <div id="roundBanner" style="display:none; position:fixed; top:105px; left:50%; transform:translateX(-50%); background:rgba(10,15,25,0.92); border:2px solid #f59e0b; padding:12px 26px; border-radius:8px; text-align:center; z-index:16; pointer-events:none; box-shadow:0 8px 25px rgba(0,0,0,0.8);">
+    <div id="bannerTitle" style="font-size:22px; font-weight:bold; color:#f59e0b; letter-spacing:1px;">COUNTER-TERRORISTS VÍTĚZÍ!</div>
+    <div id="bannerSub" style="font-size:13px; color:#e2e8f0; margin-top:4px;">Další kolo za 4s...</div>
+  </div>
   <div id="c4BarWrap"><div id="c4BarText">POKLÁDÁNÍ C4...</div><div id="c4BarFill"></div></div>
   <canvas id="radarCanvas" width="150" height="150"></canvas>
   <div id="scope"></div>
@@ -92,37 +96,53 @@
     <div><span id="wepName">[2] USP .45</span>: <span id="ammo">12</span> / <span id="maxAmmo">12</span></div>
   </div>
   <div id="buyMenu"></div>
-  <div id="overlay">
+  <div id="overlay" style="cursor:default;">
     <h1>COUNTER-WEB 1.6</h1>
-    <div style="margin: 10px 0; display: flex; gap: 10px;">
-      <button id="btnTeamCT" onclick="event.stopPropagation(); selectTeam('CT')" style="padding:10px 18px; cursor:pointer; font-weight:bold; background:#2563eb; color:#fff; border:2px solid #fff;">1. Counter-Terrorists (CT)</button>
-      <button id="btnTeamT" onclick="event.stopPropagation(); selectTeam('T')" style="padding:10px 18px; cursor:pointer; font-weight:bold; background:#dc2626; color:#fff; border:2px solid transparent;">2. Terrorists (T)</button>
-    </div>
-    <div id="mapButtonsBar" style="margin: 8px 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;"></div>
-    <button onclick="event.stopPropagation(); importMapFolder()" style="margin: 4px 0; padding:6px 14px; cursor:pointer; font-weight:bold; background:#10b981; color:#042f2e; border:none; border-radius:4px;">📂 Načíst složku s mapami & skiny</button>
-    <p style="margin-top:8px;">Klikni kamkoliv mimo tlačítka pro start kola</p>
-    <p style="margin-top:6px; color:#94a3b8;">WASD = Pohyb | Mezerník = Skok | Shift = Skrčení | 1-5 = Zbraně | R = Přebít | B = Nákup</p>
-    <div style="margin: 8px 0; color: #e2e8f0; font-size: 15px;">
-      Počet nepřátel (1–10): 
-      <input type="number" id="botCountInput" min="0" max="10" value="5" onclick="event.stopPropagation()" onchange="changeBotCount(this.value)" style="width: 55px; padding: 4px; font-weight: bold; text-align: center; background: #1e293b; color: #f59e0b; border: 1px solid #f59e0b;">
-      <span style="font-size:12px; color:#94a3b8;">(0 = čisté 1v1 proti kámošovi)</span>
+
+    <div id="mainMenuPanel" onclick="event.stopPropagation()" style="max-width:480px; width:95vw;">
+      <div style="margin: 8px 0; display: flex; gap: 10px; justify-content:center;">
+        <button id="btnTeamCT" onclick="selectTeam('CT')" style="padding:9px 16px; cursor:pointer; font-weight:bold; background:#2563eb; color:#fff; border:2px solid #fff;">1. Counter-Terrorists (CT)</button>
+        <button id="btnTeamT" onclick="selectTeam('T')" style="padding:9px 16px; cursor:pointer; font-weight:bold; background:#dc2626; color:#fff; border:2px solid transparent;">2. Terrorists (T)</button>
+      </div>
+      <div id="mapButtonsBar" style="margin: 8px 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;"></div>
+      <div style="margin: 8px 0; color: #e2e8f0; font-size: 14px;">
+        Počet botů (0–10): 
+        <input type="number" id="botCountInput" min="0" max="10" value="5" onchange="changeBotCount(this.value)" style="width: 55px; padding: 4px; font-weight: bold; text-align: center; background: #1e293b; color: #f59e0b; border: 1px solid #f59e0b;">
+        <button onclick="importMapFolder()" style="margin-left:8px; padding:5px 10px; cursor:pointer; font-weight:bold; background:#10b981; color:#042f2e; border:none; border-radius:4px;">📂 Mapy & Skiny</button>
+      </div>
+
+      <button onclick="RoundManager.startSingleplayer()" style="width:100%; margin:8px 0; padding:12px; font-size:16px; font-weight:bold; background:#f59e0b; color:#000; border:none; border-radius:6px; cursor:pointer;">▶ HRÁT SINGLEPLAYER (PROTI BOTŮM)</button>
+
+      <div style="margin-top:8px; background:rgba(15,23,42,0.92); border:1px solid #38bdf8; padding:12px; border-radius:8px;">
+        <div style="font-weight:bold; color:#38bdf8; margin-bottom:8px;">🌐 ONLINE MULTIPLAYER (LOBBY & SERVER LIST)</div>
+        <div style="display:flex; gap:6px; margin-bottom:6px;">
+          <input type="text" id="srvNameInput" placeholder="Název serveru (např. CS 1.6 CZ)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1;">
+          <button onclick="NetworkManager.hostGame()" style="padding:6px 12px; background:#2563eb; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Založit Server</button>
+          <button onclick="refreshServersUi()" style="padding:6px 10px; background:#10b981; color:#042f2e; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">📋 List</button>
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:6px;">
+          <input type="text" id="joinIdInput" placeholder="ID místnosti (např. CS-4821)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1; text-transform:uppercase;">
+          <button onclick="NetworkManager.joinGame(document.getElementById('joinIdInput').value.trim().toUpperCase())" style="padding:6px 12px; background:#f59e0b; color:#000; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Připojit přes ID</button>
+          <button onclick="copyInviteLink()" style="padding:6px 10px; background:#6366f1; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">🔗 Odkaz</button>
+        </div>
+        <div id="netStatusText" style="font-size:12px; color:#facc15; margin-bottom:6px;">Stav: Offline</div>
+        <div id="serverListBox" style="max-height:95px; overflow-y:auto; text-align:left; font-size:12px;"></div>
+      </div>
     </div>
 
-    <div onclick="event.stopPropagation()" style="margin-top:10px; background:rgba(15,23,42,0.9); border:1px solid #38bdf8; padding:12px; border-radius:8px; width:460px; max-width:95vw;">
-      <div style="font-weight:bold; color:#38bdf8; margin-bottom:8px;">🌐 ONLINE MULTIPLAYER (BEZ REGISTRACE P2P)</div>
-      <div style="display:flex; gap:6px; justify-content:center; margin-bottom:6px;">
-        <input type="text" id="srvNameInput" placeholder="Název serveru (např. CS 1.6 CZ)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1;">
-        <button onclick="NetworkManager.hostGame()" style="padding:6px 12px; background:#2563eb; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Založit Server</button>
-        <button onclick="refreshServersUi()" style="padding:6px 10px; background:#10b981; color:#042f2e; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">📋 List</button>
+    <div id="lobbyPanel" onclick="event.stopPropagation()" style="display:none; background:rgba(15,23,42,0.95); border:2px solid #10b981; padding:18px; border-radius:8px; width:440px; max-width:95vw;">
+      <h2 style="color:#10b981; margin-bottom:8px;">🎮 PŘEDZÁPASOVÉ LOBBY</h2>
+      <div id="lobbyInfoText" style="font-size:14px; color:#e2e8f0; margin-bottom:14px;">Hráči jsou připojeni a připraveni!</div>
+      <div id="lobbyHostControls">
+        <button onclick="RoundManager.startMultiplayerMatch()" style="width:100%; padding:12px; font-size:16px; font-weight:bold; background:#10b981; color:#042f2e; border:none; border-radius:6px; cursor:pointer;">▶ SPUSTIT ZÁPAS (FREEZE TIME 3s)</button>
       </div>
-      <div style="display:flex; gap:6px; justify-content:center; margin-bottom:6px;">
-        <input type="text" id="joinIdInput" placeholder="ID místnosti od kámoše (např. CS-4821)" style="padding:5px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; flex:1; text-transform:uppercase;">
-        <button onclick="NetworkManager.joinGame(document.getElementById('joinIdInput').value.trim().toUpperCase())" style="padding:6px 12px; background:#f59e0b; color:#000; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Připojit přes ID</button>
-        <button onclick="copyInviteLink()" style="padding:6px 10px; background:#6366f1; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">🔗 Odkaz</button>
-      </div>
-      <div id="netStatusText" style="font-size:12px; color:#facc15; margin-bottom:6px;">Stav: Offline (Singleplayer)</div>
-      <div id="serverListBox" style="max-height:95px; overflow-y:auto; text-align:left; font-size:12px;"></div>
+      <div id="lobbyClientWait" style="display:none; color:#facc15; font-weight:bold; padding:10px;">⏳ Čekám, až Hostitel spustí zápas...</div>
+      <button onclick="NetworkManager.disconnect(); RoundManager.enterMenu();" style="margin-top:10px; padding:6px 14px; background:#475569; color:#fff; border:none; border-radius:4px; cursor:pointer;">Odpojit se zpět do Menu</button>
     </div>
+
+    <p style="margin-top:10px; color:#94a3b8; font-size:12px;">WASD = Pohyb | Mezerník = Skok / Spectator režim | Shift = Skrčení | 1-5 = Zbraně | R = Přebít | B = Nákup</p>
+  </div>
+
 
   <!-- Knihovna Three.js (můžeš ji také uložit lokálně jako three.min.js) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

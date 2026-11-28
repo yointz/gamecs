@@ -16,6 +16,7 @@ const NetworkManager = {
   remoteMesh: null,
   remoteGunMesh: null,
   remoteTeam: 'T',
+  remoteDead: false,
   remoteWeaponId: 'glock',
 
   init(ctx) {
@@ -82,14 +83,18 @@ const NetworkManager = {
   setupConnectionEvents() {
     this.conn.on('open', () => {
       this.isOnline = true;
-      this.updateNetStatus(`🟢 Připojeno online! Hraješ proti kámošovi.`);
+      this.remoteDead = false;
+      this.updateNetStatus(`🟢 Připojeno v Lobby!`);
       const oppTeam = RoundManager.playerTeam === 'CT' ? 'T' : 'CT';
       this.spawnRemotePlayer(oppTeam);
+      RoundManager.enterLobby();
 
-      if (this.isHost) {
-        // Host pošle klientovi aktuální mapu a přiřadí mu opačný tým
-        this.send({ type: 'welcome', map: RoundManager.currentMapName, hostTeam: RoundManager.playerTeam });
-      }
+      const hostControls = document.getElementById('lobbyHostControls');
+      const clientWait = document.getElementById('lobbyClientWait');
+      if (hostControls) hostControls.style.display = this.isHost ? 'block' : 'none';
+      if (clientWait) clientWait.style.display = this.isHost ? 'none' : 'block';
+
+      if (this.isHost) this.syncLobbyState();
     });
 
     this.conn.on('data', (msg) => this.handlePacket(msg));
@@ -107,22 +112,51 @@ const NetworkManager = {
     }
   },
 
+  syncLobbyState() {
+    if (!this.isHost || !this.conn?.open) return;
+    this.send({
+      type: 'lobby_sync',
+      map: RoundManager.currentMapName,
+      hostTeam: RoundManager.playerTeam,
+      botCount: RoundManager.botCount
+    });
+    const info = document.getElementById('lobbyInfoText');
+    if (info) info.textContent = `Mapa: ${RoundManager.currentMapName.toUpperCase()} | Tvůj tým: ${RoundManager.playerTeam} | Boti: ${RoundManager.botCount}`;
+  },
+
   // Zpracování příchozích dat od kamaráda
   handlePacket(msg) {
     if (!msg || !msg.type) return;
 
-    if (msg.type === 'welcome') {
+    if (msg.type === 'lobby_sync') {
       const myNewTeam = msg.hostTeam === 'CT' ? 'T' : 'CT';
       RoundManager.changeMap(msg.map);
       RoundManager.renderMapMenu();
       RoundManager.selectTeam(myNewTeam);
+      RoundManager.changeBotCount(msg.botCount);
       this.spawnRemotePlayer(msg.hostTeam);
+      const info = document.getElementById('lobbyInfoText');
+      if (info) info.textContent = `Mapa: ${msg.map.toUpperCase()} | Tvůj tým: ${myNewTeam} | Boti: ${msg.botCount}`;
+    }
+
+    if (msg.type === 'start_match') {
+      const myNewTeam = msg.hostTeam === 'CT' ? 'T' : 'CT';
+      RoundManager.changeMap(msg.map);
+      RoundManager.selectTeam(myNewTeam);
+      RoundManager.changeBotCount(msg.botCount);
+      this.spawnRemotePlayer(msg.hostTeam);
+      RoundManager.startMultiplayerMatch(true);
     }
 
     if (msg.type === 'state' && this.remoteMesh) {
-      this.remoteMesh.position.set(msg.x, msg.y - 0.8, msg.z);
-      this.remoteMesh.rotation.y = msg.ry + Math.PI;
-      this.remoteMesh.scale.y = msg.crouch ? 0.62 : 1.0;
+      this.remoteDead = !!msg.dead;
+      this.remoteMesh.visible = !this.remoteDead;
+      if (!this.remoteDead) {
+        this.remoteMesh.position.set(msg.x, msg.y - 0.8, msg.z);
+        this.remoteMesh.rotation.y = msg.ry + Math.PI;
+        this.remoteMesh.scale.y = msg.crouch ? 0.62 : 1.0;
+      }
+      if (this.isHost && this.remoteDead) RoundManager.checkTeamElimination();
     }
 
     if (msg.type === 'shoot') {
@@ -135,6 +169,7 @@ const NetworkManager = {
     }
 
     if (msg.type === 'hit') {
+      if (PlayerController.isDead || RoundManager.gameState !== 'PLAYING') return;
       if (msg.isHead) AudioEngine.playHeadshot();
       let dmg = msg.dmg;
       if (PlayerController.armor > 0) {
@@ -147,16 +182,16 @@ const NetworkManager = {
 
       if (PlayerController.hp <= 0) {
         HudEngine.addKillFeed('Kámoš', this.remoteTeam, msg.wep || 'Zbraň', 'Ty', RoundManager.playerTeam, msg.isHead);
-        RoundManager.endRound(this.remoteTeam, 'Zabil tě kámoš!');
+        PlayerController.enterDeathSpectator('Zabil tě kámoš!');
       }
     }
 
-    if (msg.type === 'round_end') {
+    if (msg.type === 'round_over') {
       RoundManager.endRound(msg.winner, msg.reason, true);
     }
   },
 
-  // Odesílání vlastní pozice 30x za sekundu
+  // Odesílání vlastní pozice a stavu života 30x za sekundu
   update(dt) {
     if (!this.conn || !this.conn.open) return;
     this.syncTimer -= dt;
@@ -165,6 +200,7 @@ const NetworkManager = {
       const cam = this.ctx.camera;
       this.send({
         type: 'state',
+        dead: PlayerController.isDead,
         x: +cam.position.x.toFixed(2),
         y: +cam.position.y.toFixed(2),
         z: +cam.position.z.toFixed(2),
@@ -173,6 +209,7 @@ const NetworkManager = {
       });
     }
   },
+
 
   // === VEŘEJNÝ SERVER LIST (Firebase REST API + Lokální záloha) ===
   async publishHeartbeat() {

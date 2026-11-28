@@ -1,6 +1,10 @@
-// round.js - Správa kol, týmů, menu map a pravidel zápasu pro CS 1.6 WebGL
+// [VRSTVA 2 - PRAVIDLA KOLA] round.js - Správa kol, zápasového cyklu (MENU -> LOBBY -> FREEZE -> PLAYING -> ROUND_OVER)
 
 const RoundManager = {
+  gameState: 'MENU', // 'MENU' | 'LOBBY' | 'FREEZE' | 'PLAYING' | 'ROUND_OVER'
+  freezeTimer: 0,
+  roundEndTimer: 0,
+  menuCamAngle: 0,
   playerTeam: 'CT',
   enemyTeam: 'T',
   currentMapName: 'de_dust2',
@@ -15,9 +19,106 @@ const RoundManager = {
     this.ctx = ctx; // { scene, camera, obstacles, enemies, droppedWeapons }
     this.renderMapMenu();
     this.currentMapData = buildGameMap(this.currentMapName, ctx.scene, ctx.obstacles);
+    this.enterMenu();
+  },
+
+  enterMenu() {
+    this.gameState = 'MENU';
+    this.clearEntities();
+    HudEngine.hideBanner();
+    this.updateMenuPanels();
+  },
+
+  enterLobby() {
+    this.gameState = 'LOBBY';
+    this.clearEntities();
+    HudEngine.hideBanner();
+    this.updateMenuPanels();
+  },
+
+  updateMenuPanels() {
+    const mainMenu = document.getElementById('mainMenuPanel');
+    const lobbyPanel = document.getElementById('lobbyPanel');
+    if (!mainMenu || !lobbyPanel) return;
+    mainMenu.style.display = this.gameState === 'LOBBY' ? 'none' : 'block';
+    lobbyPanel.style.display = this.gameState === 'LOBBY' ? 'block' : 'none';
+  },
+
+  clearEntities() {
+    const { scene, enemies, droppedWeapons } = this.ctx;
+    enemies.forEach(en => scene.remove(en));
+    enemies.length = 0;
+    droppedWeapons.forEach(w => scene.remove(w));
+    droppedWeapons.length = 0;
+    if (typeof BombSystem !== 'undefined') BombSystem.clearVisuals(scene);
+  },
+
+  startSingleplayer() {
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.isOnline) NetworkManager.disconnect();
+    this.ctRounds = 0;
+    this.tRounds = 0;
+    HudEngine.updateRoundScore(0, 0);
+    PlayerController.money = 800;
+    PlayerController.score = 0;
+    PlayerController.armor = 0;
+    this.hasDefuseKit = false;
+    PlayerController.resetToDefaultPistol(this.playerTeam);
+    this.startNewRound();
+    document.body.requestPointerLock();
+  },
+
+  startMultiplayerMatch(fromNetwork = false) {
+    if (!fromNetwork && typeof NetworkManager !== 'undefined' && NetworkManager.isHost) {
+      NetworkManager.send({
+        type: 'start_match',
+        map: this.currentMapName,
+        hostTeam: this.playerTeam,
+        botCount: this.botCount
+      });
+    }
+    this.ctRounds = 0;
+    this.tRounds = 0;
+    HudEngine.updateRoundScore(0, 0);
+    PlayerController.money = 800;
+    PlayerController.score = 0;
+    PlayerController.armor = 0;
+    this.hasDefuseKit = false;
+    PlayerController.resetToDefaultPistol(this.playerTeam);
+    this.startNewRound();
+    const overlay = document.getElementById('overlay');
+    if (overlay) overlay.style.display = 'none';
+    document.body.requestPointerLock();
+  },
+
+  startNewRound() {
+    this.gameState = 'FREEZE';
+    this.freezeTimer = 3.0;
+    this.roundTimer = 120.0;
+
+    const p = PlayerController;
+    const died = p.isDead || p.hp <= 0 || BombSystem.playerDeadWatching;
+    if (died) {
+      p.armor = 0;
+      this.hasDefuseKit = false;
+      p.resetToDefaultPistol(this.playerTeam);
+    } else {
+      p.cancelReload();
+    }
+
+    p.hp = 100;
+    p.isDead = false;
+    p.specMode = 'FREE';
+    p.specTargetIdx = 0;
+    if (p.ctx?.gunGroup) p.ctx.gunGroup.visible = true;
+
+    this.clearEntities();
+    for (let k in p.keys) p.keys[k] = false;
+    if (typeof BallisticsEngine !== 'undefined') BallisticsEngine.clearDecals(this.ctx.scene);
+
     this.applyTeamSpawns();
     this.respawnAllEnemies();
-    BombSystem.resetRound(ctx.scene, this.currentMapName, this.playerTeam, ctx.enemies, this.currentMapData.bombSites);
+    BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
+    p.updateHud();
   },
 
   renderMapMenu() {
@@ -33,6 +134,7 @@ const RoundManager = {
         e.stopPropagation();
         this.changeMap(mName);
         this.renderMapMenu();
+        if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost) NetworkManager.syncLobbyState();
       };
       bar.appendChild(btn);
     });
@@ -56,20 +158,19 @@ const RoundManager = {
   },
 
   changeBotCount(val) {
-    this.botCount = Math.max(0, Math.min(10, parseInt(val) || 5));
-    this.respawnAllEnemies();
-    this.roundTimer = 120.0;
-    BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
+    this.botCount = Math.max(0, Math.min(10, parseInt(val) || 0));
+    const inp = document.getElementById('botCountInput');
+    if (inp) inp.value = this.botCount;
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost) NetworkManager.syncLobbyState();
   },
 
   changeMap(mapName) {
     if (typeof BallisticsEngine !== 'undefined') BallisticsEngine.clearDecals(this.ctx.scene);
     this.currentMapName = mapName;
     this.currentMapData = buildGameMap(mapName, this.ctx.scene, this.ctx.obstacles);
-    this.applyTeamSpawns();
-    this.respawnAllEnemies();
-    this.roundTimer = 120.0;
-    BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
+    if (this.gameState === 'FREEZE' || this.gameState === 'PLAYING') {
+      this.startNewRound();
+    }
   },
 
   selectTeam(team) {
@@ -77,104 +178,129 @@ const RoundManager = {
     this.enemyTeam = team === 'CT' ? 'T' : 'CT';
     document.getElementById('btnTeamCT').style.borderColor = team === 'CT' ? '#fff' : 'transparent';
     document.getElementById('btnTeamT').style.borderColor = team === 'T' ? '#fff' : 'transparent';
-    PlayerController.money = 800;
-    PlayerController.armor = 0;
-    this.hasDefuseKit = false;
     PlayerController.resetToDefaultPistol(team);
-    this.applyTeamSpawns();
-    this.respawnAllEnemies();
-    this.roundTimer = 120.0;
-    BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost) NetworkManager.syncLobbyState();
   },
 
   checkTeamElimination() {
-    if (this.ctx.enemies.length === 0) {
-      if (this.playerTeam === 'T') this.endRound('T', 'Všichni Counter-Terroristé byli eliminováni!');
-      else if (this.playerTeam === 'CT' && !BombSystem.planted) this.endRound('CT', 'Všichni Teroristé byli eliminováni!');
+    if (this.gameState !== 'PLAYING') return;
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) return;
+
+    const pAlive = !PlayerController.isDead && PlayerController.hp > 0;
+    const netAlive = (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) ? !NetworkManager.remoteDead : false;
+    const netTeam = typeof NetworkManager !== 'undefined' ? NetworkManager.remoteTeam : null;
+
+    let ctAlive = (this.playerTeam === 'CT' && pAlive) || (netTeam === 'CT' && netAlive);
+    let tAlive = (this.playerTeam === 'T' && pAlive) || (netTeam === 'T' && netAlive);
+
+    for (const en of this.ctx.enemies) {
+      if (en.userData.hp > 0) {
+        if (en.userData.team === 'CT') ctAlive = true;
+        if (en.userData.team === 'T') tAlive = true;
+      }
+    }
+
+    if (!tAlive && !BombSystem.planted) {
+      this.endRound('CT', 'Všichni Teroristé byli eliminováni!');
+    } else if (!ctAlive) {
+      this.endRound('T', 'Všichni Counter-Teroristé byli eliminováni!');
     }
   },
 
   endRound(winnerTeam, reason, fromNetwork = false) {
+    if (this.gameState === 'ROUND_OVER' || this.gameState === 'MENU' || this.gameState === 'LOBBY') return;
+    if (!fromNetwork && typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) return;
+
+    this.gameState = 'ROUND_OVER';
+    this.roundEndTimer = 4.0;
+
     if (!fromNetwork && typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
-      NetworkManager.send({ type: 'round_end', winner: winnerTeam, reason });
+      NetworkManager.send({ type: 'round_over', winner: winnerTeam, reason });
     }
+
     if (winnerTeam === 'CT') this.ctRounds++;
     else this.tRounds++;
     HudEngine.updateRoundScore(this.ctRounds, this.tRounds);
 
-    const p = PlayerController;
-    const died = p.hp <= 0 || BombSystem.playerDeadWatching;
-    p.money += (winnerTeam === this.playerTeam) ? 3250 : 1400;
-    this.roundTimer = 120.0;
+    PlayerController.money += (winnerTeam === this.playerTeam) ? 3250 : 1400;
+    PlayerController.updateHud();
 
-    if (died) {
-      p.armor = 0;
-      this.hasDefuseKit = false;
-      p.resetToDefaultPistol(this.playerTeam);
-    } else {
-      p.cancelReload();
-    }
-    p.hp = 100;
-    if (p.ctx?.gunGroup) p.ctx.gunGroup.visible = true;
-
-    this.ctx.droppedWeapons.forEach(w => this.ctx.scene.remove(w));
-    this.ctx.droppedWeapons.length = 0;
-    for (let k in p.keys) p.keys[k] = false;
-
-    alert(`${reason}\nVítězí tým: ${winnerTeam}!`);
-    if (typeof BallisticsEngine !== 'undefined') BallisticsEngine.clearDecals(this.ctx.scene);
-    this.applyTeamSpawns();
-    this.respawnAllEnemies();
-    BombSystem.resetRound(this.ctx.scene, this.currentMapName, this.playerTeam, this.ctx.enemies, this.currentMapData.bombSites);
-    p.updateHud();
+    const winTitle = winnerTeam === 'CT' ? 'COUNTER-TERRORISTS VÍTĚZÍ!' : 'TERRORISTS VÍTĚZÍ!';
+    const winCol = winnerTeam === 'CT' ? '#38bdf8' : '#ef4444';
+    HudEngine.showBanner(winTitle, `${reason} (Další kolo za 4s...)`, winCol);
   },
 
   isInBuyZone() {
     if (!this.currentMapData || !this.ctx?.camera) return true;
     const pos = this.ctx.camera.position;
     const zones = (this.currentMapData.buyZones || []).filter(z => z.team === this.playerTeam);
-
     if (zones.length > 0) {
       return zones.some(z => Math.abs(pos.x - z.x) <= z.w / 2 && Math.abs(pos.z - z.z) <= z.d / 2);
     }
-    // Záchranný fallback: pokud mapa nemá zadanou Buy Zónu, platí 15 m kolem spawnu
     const sp = this.currentMapData.playerSpawn;
     return sp ? Math.hypot(pos.x - sp.x, pos.z - sp.z) <= 15.0 : true;
   },
 
   canBuy() {
-    const buyTimeLeft = Math.max(0, 15.0 - (120.0 - this.roundTimer));
+    if (this.gameState !== 'FREEZE' && this.gameState !== 'PLAYING') return false;
+    if (PlayerController.isDead) return false;
+    const elapsed = this.gameState === 'FREEZE' ? 0 : (120.0 - this.roundTimer);
+    const buyTimeLeft = Math.max(0, 15.0 - elapsed);
     return buyTimeLeft > 0 && this.isInBuyZone();
   },
 
   updateTimer(dt) {
-    const buyMenuOpen = document.getElementById('buyMenu')?.style.display === 'block';
-    const isPlaying = document.pointerLockElement === document.body || buyMenuOpen;
+    if (this.gameState === 'MENU' || this.gameState === 'LOBBY') {
+      this.menuCamAngle += dt * 0.18;
+      this.ctx.camera.position.set(Math.cos(this.menuCamAngle) * 26, 16, Math.sin(this.menuCamAngle) * 26);
+      this.ctx.camera.lookAt(0, 1, 0);
+      HudEngine.updateBuyZoneBadge(false, 0);
+      return true;
+    }
 
-    if (isPlaying && !BombSystem.planted) {
+    if (this.gameState === 'FREEZE') {
+      this.freezeTimer -= dt;
+      HudEngine.showBanner(`PŘÍPRAVA NA KOLO: ${Math.max(0, this.freezeTimer).toFixed(1)}s`, 'Nakup zbraně [B] a připrav se na start!', '#facc15');
+      HudEngine.updateBuyZoneBadge(this.canBuy(), 15);
+      HudEngine.updateRoundTimer(this.roundTimer, false);
+      if (this.freezeTimer <= 0) {
+        this.gameState = 'PLAYING';
+        HudEngine.hideBanner();
+        AudioEngine.playBeep(880);
+      }
+      return false;
+    }
+
+    if (this.gameState === 'ROUND_OVER') {
+      this.roundEndTimer -= dt;
+      HudEngine.updateBuyZoneBadge(false, 0);
+      if (this.roundEndTimer <= 0) {
+        HudEngine.hideBanner();
+        this.startNewRound();
+      }
+      return false;
+    }
+
+    const buyMenuOpen = document.getElementById('buyMenu')?.style.display === 'block';
+    if (!BombSystem.planted) {
       this.roundTimer -= dt;
       if (this.roundTimer <= 0) {
         if (buyMenuOpen) PlayerController.toggleBuyMenu(false);
+        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) return false;
         this.endRound('CT', 'Vypršel čas kola (02:00)!');
         return true;
       }
     }
 
     const buyTimeLeft = Math.max(0, 15.0 - (120.0 - this.roundTimer));
-    // Pokud vypršelo 15s nebo hráč vyběhl ze zóny s otevřeným menu, obchod se okamžitě zavře
-    if (buyMenuOpen && !this.canBuy()) {
-      PlayerController.toggleBuyMenu(false);
-    }
-
+    if (buyMenuOpen && !this.canBuy()) PlayerController.toggleBuyMenu(false);
     HudEngine.updateBuyZoneBadge(this.canBuy(), buyTimeLeft);
     HudEngine.updateRoundTimer(this.roundTimer, BombSystem.planted);
     return false;
   }
 };
 
-
-
-// Propojení s HTML tlačítky v menu
 window.selectTeam = (team) => RoundManager.selectTeam(team);
 window.changeBotCount = (val) => RoundManager.changeBotCount(val);
 window.importMapFolder = () => loadMapsFromDirectory((c) => { RoundManager.renderMapMenu(); alert(`Načteno map: ${c}`); });
+

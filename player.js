@@ -26,6 +26,9 @@ const PlayerController = {
   gunKickPitch: 0,
   blindAlpha: 0,
   stepTimer: 0,
+  isDead: false,
+  specMode: 'FREE', // 'FREE' (volný let mapou) | 'THIRD' (3rd-person za hráčem/botem/C4)
+  specTargetIdx: 0,
   keys: {},
   ray: new THREE.Raycaster(),
 
@@ -212,7 +215,7 @@ const PlayerController = {
     this.ray.setFromCamera(new THREE.Vector2(rx, ry), this.ctx.camera);
 
     const targets = [...this.ctx.enemies];
-    if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh) {
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
       targets.push(NetworkManager.remoteMesh);
     }
 
@@ -289,8 +292,87 @@ const PlayerController = {
     }
   },
 
+  enterDeathSpectator(reasonText = 'Jsi mrtvý') {
+    this.isDead = true;
+    this.hp = 0;
+    this.isFiring = false;
+    this.setZoom(false);
+    if (this.ctx.gunGroup) this.ctx.gunGroup.visible = false;
+    this.ctx.camera.position.y += 1.6;
+    this.specMode = 'FREE';
+    this.specTargetIdx = 0;
+    this.updateHud();
+    HudEngine.showBanner(reasonText.toUpperCase(), '[MEZERNÍK] Free-Cam / 3rd-Person | [KLIK] Další cíl', '#ef4444');
+    if (typeof RoundManager !== 'undefined') RoundManager.checkTeamElimination();
+  },
+
+  cycleSpectator(switchTarget = false) {
+    if (!this.isDead) return;
+    const targets = [];
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
+      targets.push({ name: 'Kámoš (Online)', obj: NetworkManager.remoteMesh, isBomb: false });
+    }
+    this.ctx.enemies.forEach(en => {
+      if (en.userData.hp > 0) targets.push({ name: en.userData.name || 'Bot', obj: en, isBomb: false });
+    });
+    if (typeof BombSystem !== 'undefined' && BombSystem.planted && BombSystem.bombMesh) {
+      targets.push({ name: 'Tikající C4', obj: BombSystem.bombMesh, isBomb: true });
+    }
+
+    if (!switchTarget) {
+      this.specMode = (this.specMode === 'FREE' && targets.length > 0) ? 'THIRD' : 'FREE';
+    } else if (targets.length > 0) {
+      this.specMode = 'THIRD';
+      this.specTargetIdx = (this.specTargetIdx + 1) % targets.length;
+    }
+
+    const cur = targets[this.specTargetIdx % Math.max(1, targets.length)];
+    const label = this.specMode === 'FREE' ? 'SPECTATOR: VOLNÁ KAMERA (WASD)' : `SPECTATOR: ${cur?.name || 'Cíl'}`;
+    HudEngine.showBanner(label, '[MEZERNÍK] Přepnout režim | [KLIK] Další hráč / C4', '#94a3b8');
+  },
+
+  updateSpectator(dt) {
+    const cam = this.ctx.camera;
+    const targets = [];
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
+      targets.push({ obj: NetworkManager.remoteMesh, isBomb: false });
+    }
+    this.ctx.enemies.forEach(en => { if (en.userData.hp > 0) targets.push({ obj: en, isBomb: false }); });
+    if (typeof BombSystem !== 'undefined' && BombSystem.planted && BombSystem.bombMesh) {
+      targets.push({ obj: BombSystem.bombMesh, isBomb: true });
+    }
+
+    if (this.specMode === 'THIRD' && targets.length > 0) {
+      const t = targets[this.specTargetIdx % targets.length];
+      const p = t.obj.position;
+      if (t.isBomb) {
+        cam.position.set(p.x + 2.6, p.y + 2.2, p.z + 2.6);
+        cam.lookAt(p.x, p.y + 0.15, p.z);
+      } else {
+        const yaw = t.obj.rotation.y;
+        cam.position.set(p.x - Math.sin(yaw) * 3.4, p.y + 1.9, p.z - Math.cos(yaw) * 3.4);
+        cam.lookAt(p.x, p.y + 1.2, p.z);
+      }
+      return;
+    }
+
+    // Free-Cam (volný let bez kolizí)
+    if (document.pointerLockElement !== document.body) return;
+    const flySpeed = (this.keys.ShiftLeft ? 22 : 12) * dt;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    if (this.keys.KeyW) cam.position.addScaledVector(fwd, flySpeed);
+    if (this.keys.KeyS) cam.position.addScaledVector(fwd, -flySpeed);
+    if (this.keys.KeyD) cam.position.addScaledVector(right, flySpeed);
+    if (this.keys.KeyA) cam.position.addScaledVector(right, -flySpeed);
+  },
+
   update(dt) {
-    if (typeof BombSystem !== 'undefined' && BombSystem.playerDeadWatching) return;
+    if (typeof RoundManager !== 'undefined' && (RoundManager.gameState === 'MENU' || RoundManager.gameState === 'LOBBY')) return;
+    if (this.isDead) {
+      this.updateSpectator(dt);
+      return;
+    }
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
 
     // Postupné uklidnění dávky (spray)
@@ -326,7 +408,8 @@ const PlayerController = {
     }
 
     const cam = this.ctx.camera, obs = this.ctx.obstacles;
-    if (document.pointerLockElement === document.body) {
+    const isFrozen = typeof RoundManager !== 'undefined' && RoundManager.gameState === 'FREEZE';
+    if (document.pointerLockElement === document.body && !isFrozen) {
       const isCrouching = this.keys.ShiftLeft || this.keys.ShiftRight || this.keys.KeyC;
       const targetEye = isCrouching ? 1.0 : 1.7;
       const prevEye = this.eyeHeight;
@@ -398,7 +481,11 @@ const PlayerController = {
     const menu = document.getElementById('buyMenu');
     const overlay = document.getElementById('overlay');
 
-    overlay.addEventListener('click', () => document.body.requestPointerLock());
+    overlay.addEventListener('click', () => {
+      if (typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY') {
+        document.body.requestPointerLock();
+      }
+    });
     document.addEventListener('pointerlockchange', () => {
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
@@ -431,6 +518,10 @@ const PlayerController = {
       if (e.code === 'Digit4') this.equipSlot(3);
       if (e.code === 'Digit5') this.equipSlot(4);
       if (e.code === 'KeyQ') this.equipPreviousWeapon();
+      if (this.isDead) {
+        if (e.code === 'Space') this.cycleSpectator(false);
+        return;
+      }
       if (e.code === 'KeyG') this.dropCurrentItem();
       if (e.code === 'KeyR') this.startReload();
     });
@@ -443,6 +534,11 @@ const PlayerController = {
 
     document.addEventListener('mousedown', e => {
       if (document.pointerLockElement !== document.body) return;
+      if (this.isDead) {
+        if (e.button === 0) this.cycleSpectator(true);
+        return;
+      }
+      if (typeof RoundManager !== 'undefined' && RoundManager.gameState === 'FREEZE') return;
       if (e.button === 2) {
         this.setZoom(!this.isZoomed);
         return;
@@ -450,12 +546,6 @@ const PlayerController = {
       if (e.button === 0) {
         this.isFiring = true;
         this.fireWeapon();
-      }
-    });
-
-    document.addEventListener('mouseup', e => {
-      if (e.button === 0) {
-        this.isFiring = false;
       }
     });
   }
