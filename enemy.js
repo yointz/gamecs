@@ -133,7 +133,7 @@ function updateEnemies(dt, ctx) {
     }
 
     en.userData.shootTimer -= dt;
-    if (en.userData.shootTimer <= 0 && document.pointerLockElement === document.body) {
+    if (en.userData.shootTimer <= 0 && PlayerController.isControlActive()) {
       en.userData.shootTimer = 1.4 + Math.random() * 1.2;
       const gPos = new THREE.Vector3(en.position.x, en.position.y + 0.1, en.position.z);
       const tPos = new THREE.Vector3(camera.position.x, camera.position.y - 0.5, camera.position.z);
@@ -158,7 +158,8 @@ function updateEnemies(dt, ctx) {
 
           if (PlayerController.hp <= 0 && !PlayerController.isDead) {
             const pTeam = enemyTeam === 'T' ? 'CT' : 'T';
-            HudEngine.addKillFeed(en.userData.name || enemyTeam, enemyTeam, 'Rifle', 'Ty', pTeam, false);
+            const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
+            HudEngine.addKillFeed(en.userData.name || enemyTeam, enemyTeam, 'Rifle', myNick, pTeam, false);
             if (pTeam === 'T' && BombSystem.planted) BombSystem.playerDeadWatching = true;
             PlayerController.enterDeathSpectator(`Zabil tě ${en.userData.name || enemyTeam}!`);
             return false;

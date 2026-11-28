@@ -19,6 +19,10 @@ const NetworkManager = {
   remoteGunMesh: null,
   remoteTeam: 'T',
   remoteDead: false,
+  remoteNick: 'Kámoš',
+  remoteKills: 0,
+  remoteDeaths: 0,
+  remoteMoney: 800,
   remoteWeaponId: 'glock',
 
   init(ctx) {
@@ -247,6 +251,10 @@ const NetworkManager = {
     }
 
     if (msg.type === 'state' && this.remoteMesh) {
+      if (msg.nick) this.remoteNick = msg.nick;
+      if (typeof msg.kills === 'number') this.remoteKills = msg.kills;
+      if (typeof msg.deaths === 'number') this.remoteDeaths = msg.deaths;
+      if (typeof msg.money === 'number') this.remoteMoney = msg.money;
       this.remoteDead = !!msg.dead;
       this.remoteMesh.visible = !this.remoteDead;
       if (!this.remoteDead) {
@@ -294,6 +302,10 @@ const NetworkManager = {
       const cam = this.ctx.camera;
       this.send({
         type: 'state',
+        nick: typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Hráč',
+        kills: PlayerController.kills || 0,
+        deaths: PlayerController.deaths || 0,
+        money: PlayerController.money || 800,
         dead: PlayerController.isDead,
         x: +cam.position.x.toFixed(2),
         y: +cam.position.y.toFixed(2),

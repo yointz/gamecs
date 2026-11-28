@@ -17,7 +17,10 @@ const MenuManager = {
     overlay.innerHTML = `
       <!-- LEVÝ SLOUPEC MENU -->
       <div id="leftNavCol" onclick="event.stopPropagation()" style="width:270px; background:rgba(15,23,42,0.92); border:1px solid #334155; border-radius:8px; padding:20px; box-shadow:0 12px 30px rgba(0,0,0,0.6);">
-        <h1 style="color:#f59e0b; font-size:28px; margin-bottom:18px; letter-spacing:1px;">COUNTER-WEB 1.6</h1>
+        <h1 style="color:#f59e0b; font-size:28px; margin-bottom:10px; letter-spacing:1px;">COUNTER-WEB 1.6</h1>
+        <div style="margin-bottom:14px;">
+          <input type="text" id="playerNickInput" maxlength="18" value="${typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Hráč'}" oninput="ScoreboardManager.setNickname(this.value)" placeholder="Tvoje přezdívka (Nick)" style="width:100%; padding:7px 10px; background:#1e293b; color:#facc15; font-weight:bold; border:1px solid #475569; border-radius:6px;">
+        </div>
         <div style="display:flex; flex-direction:column; gap:8px;">
           <button id="navBtn_single" onclick="MenuManager.openTab('single')" style="text-align:left; padding:10px 14px; border-radius:6px; border:none; font-weight:bold; cursor:pointer; background:#f59e0b; color:#000;">▶ Nová hra (Singleplayer)</button>
           <button id="navBtn_servers" onclick="MenuManager.openTab('servers'); MenuManager.refreshServers();" style="text-align:left; padding:10px 14px; border-radius:6px; border:none; font-weight:bold; cursor:pointer; background:#1e293b; color:#e2e8f0;">🌐 Najít server (List)</button>
@@ -90,6 +93,14 @@ const MenuManager = {
                 <button onclick="MenuManager.setCrosshairColor('#facc15')" style="padding:6px 12px; background:#facc15; color:#000; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Žlutá</button>
                 <button onclick="MenuManager.setCrosshairColor('#ef4444')" style="padding:6px 12px; background:#ef4444; color:#fff; font-weight:bold; border:none; border-radius:4px; cursor:pointer;">Červená</button>
               </div>
+            </div>
+            <div style="margin-top:12px; font-size:14px;">
+              Dotykové ovládání (Mobil):
+              <select onchange="TouchControls.setMode(this.value)" style="margin-left:6px; padding:4px 8px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px;">
+                <option value="auto">Auto (jen mobil)</option>
+                <option value="on">Vždy zapnuto</option>
+                <option value="off">Vypnuto</option>
+              </select>
             </div>
           </div>
         </div>

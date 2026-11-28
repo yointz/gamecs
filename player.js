@@ -11,7 +11,20 @@ const PlayerController = {
   armor: 0,
   money: 800,
   score: 0,
+  kills: 0,
+  deaths: 0,
   velY: 0,
+
+  isControlActive() {
+    if (document.pointerLockElement === document.body) return true;
+    if (typeof TouchControls !== 'undefined' && TouchControls.isEnabled) {
+      const ov = document.getElementById('overlay');
+      const bm = document.getElementById('buyMenu');
+      return (!ov || ov.style.display === 'none') && (!bm || bm.style.display !== 'block');
+    }
+    return false;
+  },
+
   canJump: true,
   isZoomed: false,
   eyeHeight: 1.7,
@@ -262,10 +275,12 @@ const PlayerController = {
         hitEnemy.userData.hp -= isHead ? Math.round(dmg * 2.5) : dmg;
         if (hitEnemy.userData.hp <= 0) {
           const pTeam = this.ctx.getPlayerTeam();
-          HudEngine.addKillFeed('Ty', pTeam, this.curWep.name, hitEnemy.userData.name || 'Nepřítel', hitEnemy.userData.team, isHead);
+          const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
+          HudEngine.addKillFeed(myNick, pTeam, this.curWep.name, hitEnemy.userData.name || 'Nepřítel', hitEnemy.userData.team, isHead);
           BombSystem.onEnemyKilled(this.ctx.scene, hitEnemy);
           this.ctx.scene.remove(hitEnemy);
           this.ctx.enemies.splice(this.ctx.enemies.indexOf(hitEnemy), 1);
+          this.kills++;
           this.score += isHead ? 200 : 100;
           this.money += isKnife ? 1500 : (isHead ? 500 : 300);
           this.updateHud();
@@ -318,6 +333,7 @@ const PlayerController = {
 
   enterDeathSpectator(reasonText = 'Jsi mrtvý') {
     this.isDead = true;
+    this.deaths++;
     this.hp = 0;
     this.isFiring = false;
     this.setZoom(false);
@@ -421,7 +437,7 @@ const PlayerController = {
     } else {
       this.gunKickPitch += (0 - this.gunKickPitch) * 14 * dt;
       this.ctx.gunGroup.rotation.x = this.gunKickPitch;
-      if (this.isFiring && this.curWep.auto && document.pointerLockElement === document.body) this.fireWeapon();
+      if (this.isFiring && this.curWep.auto && this.isControlActive()) this.fireWeapon();
     }
 
     // Jemné pružinové pohoupnutí kamery bez škubání
@@ -433,7 +449,7 @@ const PlayerController = {
 
     const cam = this.ctx.camera, obs = this.ctx.obstacles;
     const isFrozen = typeof RoundManager !== 'undefined' && RoundManager.gameState === 'FREEZE';
-    if (document.pointerLockElement === document.body && !isFrozen) {
+    if (this.isControlActive() && !isFrozen) {
       const isCrouching = this.keys.ShiftLeft || this.keys.ShiftRight || this.keys.KeyC;
       const targetEye = isCrouching ? 1.0 : 1.7;
       const prevEye = this.eyeHeight;

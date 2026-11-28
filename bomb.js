@@ -242,7 +242,7 @@ const BombSystem = {
 
     // 3. Pokládání C4 levým tlačítkem myši (za T) nebo zneškodňování klávesou E (za CT)
     let doingAction = false;
-    if (document.pointerLockElement === document.body) {
+    if (PlayerController.isControlActive()) {
       if (playerTeam === 'T' && this.carrier === 'player' && !this.planted && PlayerController.isFiring && PlayerController.curWep.id === 'c4') {
         const site = this.sites.find(s => Math.hypot(camera.position.x - s.pos.x, camera.position.z - s.pos.z) < 3.5);
         if (site) {

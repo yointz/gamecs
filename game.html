@@ -117,6 +117,8 @@
   <script src="round.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="network.js"></script>
+  <script src="scoreboard.js"></script>
+  <script src="touch.js"></script>
   <script src="menu.js"></script>
   <script src="map_dust2.js"></script>
   <script src="map_iceworld.js"></script>
@@ -161,6 +163,8 @@
       onTeamElimination: () => RoundManager.checkTeamElimination()
     });
 
+    ScoreboardManager.init();
+    TouchControls.init();
     MenuManager.init();
     RoundManager.init({ scene, camera, obstacles, enemies, droppedWeapons });
     NetworkManager.init({ scene, camera });
@@ -177,7 +181,8 @@
       requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
 
-      if (RoundManager.updateTimer(dt)) return;
+      const overlayHidden = document.getElementById('overlay')?.style.display === 'none';
+      TouchControls.updateVisibility(overlayHidden && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY');
       PlayerController.update(dt);
       NetworkManager.update(dt);
       GrenadeSystem.update(dt, {
