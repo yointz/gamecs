@@ -1,0 +1,253 @@
+// [VRSTVA 2 - SÍŤ] network.js - Online Multiplayer (PeerJS WebRTC) + Veřejný Server List
+
+const NetworkManager = {
+  // Volitelné: Vlož URL své bezplatné Firebase Realtime DB (např. 'https://firebaseio.com')
+  // Pokud necháš prázdné '', Server List funguje lokálně v prohlížeči + přes přímý ID kód místnosti
+  LOBBY_API_URL: '',
+
+  peer: null,
+  conn: null,
+  isOnline: false,
+  isHost: false,
+  myId: null,
+  serverName: '',
+  heartbeatTimer: null,
+  syncTimer: 0,
+  remoteMesh: null,
+  remoteGunMesh: null,
+  remoteTeam: 'T',
+  remoteWeaponId: 'glock',
+
+  init(ctx) {
+    this.ctx = ctx; // { scene, camera }
+    window.addEventListener('beforeunload', () => this.stopServer());
+  },
+
+  // Vytvoření 3D postavy kamaráda (s jeho týmovým skinem ze studia!)
+  spawnRemotePlayer(team) {
+    if (this.remoteMesh) this.ctx.scene.remove(this.remoteMesh);
+    this.remoteTeam = team;
+    this.remoteMesh = typeof createEnemyModel === 'function' ? createEnemyModel(team) : new THREE.Group();
+    this.remoteMesh.userData = { name: 'Kámoš (Online)', team, hp: 100, isRemotePlayer: true };
+    this.ctx.scene.add(this.remoteMesh);
+  },
+
+  removeRemotePlayer() {
+    if (this.remoteMesh) {
+      this.ctx.scene.remove(this.remoteMesh);
+      this.remoteMesh = null;
+    }
+  },
+
+  // 1. ZALOŽENÍ SERVERU (HOST)
+  hostGame() {
+    if (typeof Peer === 'undefined') { alert('Chybí knihovna PeerJS!'); return; }
+    const nameInput = document.getElementById('srvNameInput')?.value.trim();
+    this.serverName = nameInput || `CS 1.6 CZ (${RoundManager.currentMapName})`;
+
+    this.disconnect();
+    const shortId = 'CS-' + Math.floor(1000 + Math.random() * 9000);
+    this.peer = new Peer(shortId);
+    this.isHost = true;
+
+    this.peer.on('open', (id) => {
+      this.myId = id;
+      this.isOnline = true;
+      this.updateNetStatus(`🟢 Server běží: ${this.serverName} [ID: ${id}]`);
+      this.publishHeartbeat();
+      this.heartbeatTimer = setInterval(() => this.publishHeartbeat(), 5000);
+    });
+
+    this.peer.on('connection', (connection) => {
+      this.conn = connection;
+      this.setupConnectionEvents();
+    });
+  },
+
+  // 2. PŘIPOJENÍ K SERVERU (KLIENT)
+  joinGame(targetPeerId) {
+    if (!targetPeerId || typeof Peer === 'undefined') return;
+    this.disconnect();
+    this.peer = new Peer();
+    this.isHost = false;
+
+    this.peer.on('open', (id) => {
+      this.myId = id;
+      this.updateNetStatus(`🟡 Připojuji se k ${targetPeerId}...`);
+      this.conn = this.peer.connect(targetPeerId, { reliable: true });
+      this.setupConnectionEvents();
+    });
+  },
+
+  setupConnectionEvents() {
+    this.conn.on('open', () => {
+      this.isOnline = true;
+      this.updateNetStatus(`🟢 Připojeno online! Hraješ proti kámošovi.`);
+      const oppTeam = RoundManager.playerTeam === 'CT' ? 'T' : 'CT';
+      this.spawnRemotePlayer(oppTeam);
+
+      if (this.isHost) {
+        // Host pošle klientovi aktuální mapu a přiřadí mu opačný tým
+        this.send({ type: 'welcome', map: RoundManager.currentMapName, hostTeam: RoundManager.playerTeam });
+      }
+    });
+
+    this.conn.on('data', (msg) => this.handlePacket(msg));
+
+    this.conn.on('close', () => {
+      this.updateNetStatus('🔴 Kámoš se odpojil.');
+      this.removeRemotePlayer();
+      this.conn = null;
+    });
+  },
+
+  send(payload) {
+    if (this.conn && this.conn.open) {
+      this.conn.send(payload);
+    }
+  },
+
+  // Zpracování příchozích dat od kamaráda
+  handlePacket(msg) {
+    if (!msg || !msg.type) return;
+
+    if (msg.type === 'welcome') {
+      const myNewTeam = msg.hostTeam === 'CT' ? 'T' : 'CT';
+      RoundManager.changeMap(msg.map);
+      RoundManager.renderMapMenu();
+      RoundManager.selectTeam(myNewTeam);
+      this.spawnRemotePlayer(msg.hostTeam);
+    }
+
+    if (msg.type === 'state' && this.remoteMesh) {
+      this.remoteMesh.position.set(msg.x, msg.y - 0.8, msg.z);
+      this.remoteMesh.rotation.y = msg.ry + Math.PI;
+      this.remoteMesh.scale.y = msg.crouch ? 0.62 : 1.0;
+    }
+
+    if (msg.type === 'shoot') {
+      AudioEngine.playShoot(msg.freq || 160);
+      PlayerController.spawnTracer(
+        new THREE.Vector3(msg.sx, msg.sy, msg.sz),
+        new THREE.Vector3(msg.ex, msg.ey, msg.ez),
+        0xef4444
+      );
+    }
+
+    if (msg.type === 'hit') {
+      if (msg.isHead) AudioEngine.playHeadshot();
+      let dmg = msg.dmg;
+      if (PlayerController.armor > 0) {
+        const abs = Math.min(PlayerController.armor, Math.ceil(dmg * 0.5));
+        PlayerController.armor -= abs;
+        dmg -= abs;
+      }
+      PlayerController.hp = Math.max(0, PlayerController.hp - dmg);
+      PlayerController.updateHud();
+
+      if (PlayerController.hp <= 0) {
+        HudEngine.addKillFeed('Kámoš', this.remoteTeam, msg.wep || 'Zbraň', 'Ty', RoundManager.playerTeam, msg.isHead);
+        RoundManager.endRound(this.remoteTeam, 'Zabil tě kámoš!');
+      }
+    }
+
+    if (msg.type === 'round_end') {
+      RoundManager.endRound(msg.winner, msg.reason, true);
+    }
+  },
+
+  // Odesílání vlastní pozice 30x za sekundu
+  update(dt) {
+    if (!this.conn || !this.conn.open) return;
+    this.syncTimer -= dt;
+    if (this.syncTimer <= 0) {
+      this.syncTimer = 0.033;
+      const cam = this.ctx.camera;
+      this.send({
+        type: 'state',
+        x: +cam.position.x.toFixed(2),
+        y: +cam.position.y.toFixed(2),
+        z: +cam.position.z.toFixed(2),
+        ry: +cam.rotation.y.toFixed(3),
+        crouch: PlayerController.eyeHeight < 1.3
+      });
+    }
+  },
+
+  // === VEŘEJNÝ SERVER LIST (Firebase REST API + Lokální záloha) ===
+  async publishHeartbeat() {
+    if (!this.isHost || !this.myId) return;
+    const entry = {
+      id: this.myId,
+      name: this.serverName,
+      map: RoundManager.currentMapName,
+      players: this.conn && this.conn.open ? '2/2' : '1/2',
+      ts: Date.now()
+    };
+
+    // Lokální záloha (pro test na 2 kartách prohlížeče bez Firebase)
+    const localList = JSON.parse(localStorage.getItem('CS16_LOBBY_SERVERS') || '{}');
+    localList[this.myId] = entry;
+    localStorage.setItem('CS16_LOBBY_SERVERS', JSON.stringify(localList));
+
+    if (this.LOBBY_API_URL) {
+      try {
+        await fetch(`${this.LOBBY_API_URL}/${this.myId}.json`, {
+          method: 'PUT',
+          body: JSON.stringify(entry)
+        });
+      } catch (e) {}
+    }
+  },
+
+  async fetchServerList() {
+    const now = Date.now();
+    let allServers = {};
+
+    // 1. Lokální záznamy
+    try {
+      Object.assign(allServers, JSON.parse(localStorage.getItem('CS16_LOBBY_SERVERS') || '{}'));
+    } catch (e) {}
+
+    // 2. Globální Firebase záznamy
+    if (this.LOBBY_API_URL) {
+      try {
+        const res = await fetch(`${this.LOBBY_API_URL}.json`);
+        const data = await res.json();
+        if (data) Object.assign(allServers, data);
+      } catch (e) {}
+    }
+
+    // Odfiltrujeme mrtvé servery (bez Heartbeatu déle než 15 sekund)
+    return Object.values(allServers).filter(s => s && (now - s.ts) < 15000);
+  },
+
+  async stopServer() {
+    if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
+    if (this.myId) {
+      try {
+        const localList = JSON.parse(localStorage.getItem('CS16_LOBBY_SERVERS') || '{}');
+        delete localList[this.myId];
+        localStorage.setItem('CS16_LOBBY_SERVERS', JSON.stringify(localList));
+      } catch (e) {}
+
+      if (this.LOBBY_API_URL) {
+        try { fetch(`${this.LOBBY_API_URL}/${this.myId}.json`, { method: 'DELETE', keepalive: true }); } catch (e) {}
+      }
+    }
+  },
+
+  disconnect() {
+    this.stopServer();
+    this.removeRemotePlayer();
+    if (this.conn) { this.conn.close(); this.conn = null; }
+    if (this.peer) { this.peer.destroy(); this.peer = null; }
+    this.isOnline = false;
+    this.isHost = false;
+  },
+
+  updateNetStatus(text) {
+    const el = document.getElementById('netStatusText');
+    if (el) el.textContent = text;
+  }
+};
