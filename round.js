@@ -107,6 +107,7 @@ const RoundManager = {
 
     p.hp = 100;
     p.isDead = false;
+    p.isFiring = false;
     p.specMode = 'FREE';
     p.specTargetIdx = 0;
     if (p.ctx?.gunGroup) p.ctx.gunGroup.visible = true;

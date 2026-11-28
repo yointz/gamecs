@@ -487,6 +487,9 @@ const PlayerController = {
       }
     });
     document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement !== document.body) {
+        this.isFiring = false;
+      }
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
       }
@@ -546,6 +549,12 @@ const PlayerController = {
       if (e.button === 0) {
         this.isFiring = true;
         this.fireWeapon();
+      }
+    });
+
+    document.addEventListener('mouseup', e => {
+      if (e.button === 0) {
+        this.isFiring = false;
       }
     });
   }
