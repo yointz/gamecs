@@ -15,6 +15,7 @@ const PlayerController = {
   canJump: true,
   isZoomed: false,
   eyeHeight: 1.7,
+  mouseSens: 0.0022,
   isFiring: false,
   shootCooldown: 0,
   isReloading: false,
@@ -492,12 +493,15 @@ const PlayerController = {
       }
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
+        const resumeBox = document.getElementById('pauseResumeBox');
+        const inMatch = typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY';
+        if (resumeBox) resumeBox.style.display = inMatch ? 'block' : 'none';
       }
     });
 
     document.addEventListener('mousemove', e => {
       if (document.pointerLockElement !== document.body) return;
-      const sens = this.isZoomed ? 0.0008 : 0.0022;
+      const sens = this.isZoomed ? (this.mouseSens * 0.36) : this.mouseSens;
       this.ctx.camera.rotation.y -= e.movementX * sens;
       this.ctx.camera.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.ctx.camera.rotation.x - e.movementY * sens));
     });

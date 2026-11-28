@@ -54,7 +54,14 @@ const NetworkManager = {
     this.peer.on('open', (id) => {
       this.myId = id;
       this.isOnline = true;
-      this.updateNetStatus(`🟢 Server běží: ${this.serverName} [ID: ${id}]`);
+      this.updateNetStatus(`🟢 Server běží [ID: ${id}]`);
+      RoundManager.enterLobby();
+      const info = document.getElementById('lobbyInfoText');
+      if (info) info.textContent = `Server běží [ID: ${id}] — Čekám na připojení druhého hráče...`;
+      const hostControls = document.getElementById('lobbyHostControls');
+      const clientWait = document.getElementById('lobbyClientWait');
+      if (hostControls) hostControls.style.display = 'block';
+      if (clientWait) clientWait.style.display = 'none';
       this.publishHeartbeat();
       this.heartbeatTimer = setInterval(() => this.publishHeartbeat(), 5000);
     });
