@@ -225,6 +225,7 @@ const NetworkManager = {
     }
 
     if (msg.type === 'c4_defuse') {
+      if (typeof BombSystem !== 'undefined') BombSystem.defuseVisuals();
       RoundManager.endRound('CT', 'Bomba byla zneškodněna!', true);
     }
 

@@ -131,18 +131,24 @@ const BombSystem = {
     return g;
   },
 
-  clearVisuals(scene) {
-    this.planted = false;
-    this.timer = 35.0;
-    this.progress = 0;
-    this.actionType = null;
-    this.playerDeadWatching = false;
-    if (this.bombMesh) { scene.remove(this.bombMesh); this.bombMesh = null; }
-    if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
     this.siteMarkers.forEach(m => scene.remove(m));
     this.siteMarkers.length = 0;
     HudEngine.setC4StatusText('');
   },
+
+  defuseVisuals() {
+    this.planted = false;
+    this.progress = 0;
+    this.actionType = null;
+    HudEngine.setC4Bar(false);
+    HudEngine.setC4StatusText('| [C4 ZNEŠKODNĚNA]');
+    if (this.bombMesh) {
+      if (this.bombMesh.userData.led) this.bombMesh.userData.led.visible = false;
+      if (this.bombMesh.userData.ledLight) this.bombMesh.userData.ledLight.intensity = 0;
+      if (this.bombMesh.userData.updateDisplay) this.bombMesh.userData.updateDisplay('00.0');
+    }
+  },
+
 
   receiveNetworkPlant(scene, x, y, z, timerLeft = 35.0) {
     if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
@@ -269,8 +275,7 @@ const BombSystem = {
         this.progress += dt / (hasDefuseKit ? 2.5 : 5.0);
         HudEngine.setC4Bar(true, '#38bdf8', hasDefuseKit ? 'ZNEŠKODŇOVÁNÍ (KIT)...' : 'ZNEŠKODŇOVÁNÍ C4...', this.progress * 100);
         if (this.progress >= 1) {
-          this.progress = 0;
-          HudEngine.setC4Bar(false);
+          this.defuseVisuals();
           if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
             NetworkManager.send({ type: 'c4_defuse' });
           }
