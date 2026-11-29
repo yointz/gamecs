@@ -1,4 +1,4 @@
-// [VRSTVA 2 - HRÁČ] player.js - Pohyb hráče, přebíjení, recoil a střelba
+// [VRSTVA 2 - HRÁČ] player.js - Pohyb hráče, přebíjení, recoil, střelba a Spectator
 
 const PlayerController = {
   weapons: WEAPON_DB,
@@ -120,7 +120,7 @@ const PlayerController = {
 
     this.cancelReload();
     this.sprayShots = 0;
-    this.ctx.setGunMesh(buildWeaponMesh(this.curWep.id));
+    this.ctx.setGunMesh(buildWeaponMesh(this.curWep.id, true));
     this.ctx.muzzleFlash.position.z = this.curWep.flashZ;
     this.setZoom(false);
     this.updateHud();
@@ -217,7 +217,6 @@ const PlayerController = {
       setTimeout(() => this.ctx.muzzleFlash.visible = false, 45);
       this.ctx.gunGroup.position.z = this.curWep.id === 'awp' ? -0.24 : -0.35;
 
-      // Hladký recoil: kopne hlavně 3D model zbraně, kamera dostane jen nepatrný pružinový impuls
       this.gunKickPitch = Math.min(0.28, this.gunKickPitch + (this.curWep.gunKick || 0.07));
       this.camPunchPitch = Math.min(0.03, this.camPunchPitch + (this.curWep.camKick || 0.002));
       this.sprayShots++;
@@ -230,7 +229,6 @@ const PlayerController = {
     AudioEngine.playShoot(this.curWep.freq);
     if (this.isZoomed) setTimeout(() => this.setZoom(false), 60);
 
-    // První 2 rány letí přesně na střed křížku, od 3. rány v dávce stoupá spray pattern
     const sp = isKnife ? 0 : this.currentSpread;
     const sprayClimb = isKnife ? 0 : Math.min(0.065, Math.max(0, this.sprayShots - 2) * (this.curWep.sprayStep || 0.004));
     const rx = (Math.random() - 0.5) * sp * 2;
@@ -240,7 +238,8 @@ const PlayerController = {
     this.ray.far = isKnife ? 3.5 : 150;
     this.ray.setFromCamera(new THREE.Vector2(rx, ry), this.ctx.camera);
 
-    const targets = [...this.ctx.enemies];
+    // Do cílů střelby zahrneme jen živé boty a živého online hráče
+    const targets = this.ctx.enemies.filter(en => en.userData.hp > 0);
     if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
       targets.push(NetworkManager.remoteMesh);
     }
@@ -254,14 +253,12 @@ const PlayerController = {
       onEnemyHit: (hitEnemy, isHead, dmg) => {
         if (isHead) AudioEngine.playHeadshot();
 
-        // Pokud jsme trefili online kamaráda, pošleme mu zásah po síti
         if (hitEnemy.userData.isRemotePlayer && typeof NetworkManager !== 'undefined') {
           const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
           NetworkManager.send({ type: 'hit', dmg: finalDmg, isHead, wep: this.curWep.name });
           return;
         }
 
-        // Pokud Klient v Multiplayeru trefí bota, pošle zásah Hostovi (autorita hry)
         if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) {
           const bIdx = this.ctx.enemies.indexOf(hitEnemy);
           if (bIdx !== -1) {
@@ -277,8 +274,12 @@ const PlayerController = {
           const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
           HudEngine.addKillFeed(myNick, pTeam, this.curWep.name, hitEnemy.userData.name || 'Nepřítel', hitEnemy.userData.team, isHead);
           BombSystem.onEnemyKilled(this.ctx.scene, hitEnemy);
-          this.ctx.scene.remove(hitEnemy);
-          this.ctx.enemies.splice(this.ctx.enemies.indexOf(hitEnemy), 1);
+
+          // Plynulý pád mrtvého vojáka na zem (zůstane ležet až do konce kola)
+          hitEnemy.userData.hp = 0;
+          hitEnemy.userData.isDying = true;
+          hitEnemy.userData.deathProgress = 0;
+
           this.kills++;
           this.score += isHead ? 200 : 100;
           this.money += isKnife ? 1500 : (isHead ? 500 : 300);
@@ -312,8 +313,7 @@ const PlayerController = {
         BombSystem.carrier = null;
         BombSystem.droppedMesh = BombSystem.createC4Model();
         BombSystem.droppedMesh.userData.updateDisplay('--.--');
-        const gx = cam.position.x + dir.x * 2.6;
-        const gz = cam.position.z + dir.z * 2.6;
+        const gx = cam.position.x + dir.x * 2.6, gz = cam.position.z + dir.z * 2.6;
         const gy = PhysicsEngine.getFloorHeight(this.ctx.obstacles, gx, gz, cam.position.y) + 0.05;
         BombSystem.droppedMesh.position.set(gx, gy, gz);
         this.ctx.scene.add(BombSystem.droppedMesh);
@@ -324,7 +324,7 @@ const PlayerController = {
       }
     } else if (this.activeSlot === 0 || this.activeSlot === 1) {
       this.cancelReload();
-      const droppedMesh = buildWeaponMesh(this.curWep.id);
+      const droppedMesh = buildWeaponMesh(this.curWep.id, false);
       droppedMesh.position.set(cam.position.x + dir.x * 1.5, Math.max(0.15, cam.position.y - 1.55), cam.position.z + dir.z * 1.5);
       droppedMesh.rotation.z = Math.PI / 2;
       droppedMesh.userData.weaponObj = this.curWep;
@@ -354,7 +354,7 @@ const PlayerController = {
     if (!this.isDead) return;
     const targets = [];
     if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
-      targets.push({ name: `${NetworkManager.remoteNick} (Online)`, obj: NetworkManager.remoteMesh, isBomb: false });
+      targets.push({ name: NetworkManager.remoteNick || 'Kámoš', obj: NetworkManager.remoteMesh, isBomb: false });
     }
     this.ctx.enemies.forEach(en => {
       if (en.userData.hp > 0) targets.push({ name: en.userData.name || 'Bot', obj: en, isBomb: false });
@@ -400,8 +400,7 @@ const PlayerController = {
       return;
     }
 
-    // Free-Cam (volný let bez kolizí)
-    if (document.pointerLockElement !== document.body) return;
+    if (!this.isControlActive()) return;
     const flySpeed = (this.keys.ShiftLeft ? 22 : 12) * dt;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
@@ -419,13 +418,11 @@ const PlayerController = {
     }
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
 
-    // Postupné uklidnění dávky (spray)
     if (this.sprayResetTimer > 0) {
       this.sprayResetTimer -= dt;
       if (this.sprayResetTimer <= 0) this.sprayShots = 0;
     }
 
-    // Odpočet přebíjení + plynulé navrácení 3D zbraně i kamery z kopnutí
     if (this.isReloading) {
       this.reloadTimer -= dt;
       this.ctx.gunGroup.rotation.x += (-0.55 - this.ctx.gunGroup.rotation.x) * 10 * dt;
@@ -444,7 +441,6 @@ const PlayerController = {
       if (this.isFiring && this.curWep.auto && this.isControlActive()) this.fireWeapon();
     }
 
-    // Jemné pružinové pohoupnutí kamery bez škubání
     if (this.camPunchPitch > 0.0001) {
       const step = this.camPunchPitch * 12 * dt;
       this.ctx.camera.rotation.x = Math.min(Math.PI / 2, this.ctx.camera.rotation.x + step * 0.35);
@@ -512,7 +508,6 @@ const PlayerController = {
 
     this.ctx.gunGroup.position.z += (-0.45 - this.ctx.gunGroup.position.z) * 14 * dt;
 
-    // Dynamický zaměřovač (MP5 a USP/Glock zůstávají stažené i za běhu / ve výskoku)
     const isMoving = this.keys.KeyW || this.keys.KeyS || this.keys.KeyA || this.keys.KeyD;
     const isCrouch = this.keys.ShiftLeft || this.keys.ShiftRight || this.keys.KeyC;
     const baseSp = (this.curWep.spread || 0.005) * (isCrouch ? 0.55 : 1.0)
@@ -536,9 +531,7 @@ const PlayerController = {
       }
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
-        if (typeof MenuManager !== 'undefined' && MenuManager.syncScreenState) {
-          MenuManager.syncScreenState();
-        }
+        if (typeof MenuManager !== 'undefined') MenuManager.syncScreenState();
       }
     });
 
@@ -607,5 +600,5 @@ const PlayerController = {
   }
 };
 
-window.buyWeapon = (key) => PlayerController.buyWeapon(key);
-window.buyKevlar = () => PlayerController.buyKevlar();
+window.buyWeapon = (key) => ShopSystem.buyWeapon(key);
+window.buyKevlar = () => ShopSystem.buyKevlar();
