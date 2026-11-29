@@ -131,6 +131,14 @@ const BombSystem = {
     return g;
   },
 
+  clearVisuals(scene) {
+    this.planted = false;
+    this.timer = 35.0;
+    this.progress = 0;
+    this.actionType = null;
+    this.playerDeadWatching = false;
+    if (this.bombMesh) { scene.remove(this.bombMesh); this.bombMesh = null; }
+    if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
     this.siteMarkers.forEach(m => scene.remove(m));
     this.siteMarkers.length = 0;
     HudEngine.setC4StatusText('');
@@ -148,7 +156,6 @@ const BombSystem = {
       if (this.bombMesh.userData.updateDisplay) this.bombMesh.userData.updateDisplay('00.0');
     }
   },
-
 
   receiveNetworkPlant(scene, x, y, z, timerLeft = 35.0) {
     if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
@@ -177,7 +184,6 @@ const BombSystem = {
     }
 
     this.sites.forEach(s => this.createSiteMark(scene, s.pos.x, s.pos.y, s.pos.z, s.name));
-
 
     if (this.sites.length === 0) { this.carrier = null; return; }
 
@@ -213,8 +219,8 @@ const BombSystem = {
     );
     scene.add(this.droppedMesh);
     return true;
-  }
-  ,
+  },
+
   update(dt, ctx) {
     const { scene, camera, playerTeam, hasDefuseKit, endRound } = ctx;
 
@@ -364,4 +370,3 @@ const BombSystem = {
     return false;
   }
 };
-
