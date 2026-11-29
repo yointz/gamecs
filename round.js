@@ -37,6 +37,10 @@ const RoundManager = {
   },
 
   updateMenuPanels() {
+    if (typeof MenuManager !== 'undefined' && MenuManager.syncScreenState) {
+      MenuManager.syncScreenState();
+      return;
+    }
     const mainMenu = document.getElementById('mainMenuPanel');
     const lobbyPanel = document.getElementById('lobbyPanel');
     if (!mainMenu || !lobbyPanel) return;
@@ -60,11 +64,18 @@ const RoundManager = {
     HudEngine.updateRoundScore(0, 0);
     PlayerController.money = 800;
     PlayerController.score = 0;
+    PlayerController.kills = 0;
+    PlayerController.deaths = 0;
     PlayerController.armor = 0;
     this.hasDefuseKit = false;
     PlayerController.resetToDefaultPistol(this.playerTeam);
     this.startNewRound();
-    document.body.requestPointerLock();
+    this.updateMenuPanels();
+    const overlay = document.getElementById('overlay');
+    if (overlay) overlay.style.display = 'none';
+    if (!(typeof TouchControls !== 'undefined' && TouchControls.isEnabled)) {
+      document.body.requestPointerLock();
+    }
   },
 
   startMultiplayerMatch(fromNetwork = false) {
@@ -81,13 +92,18 @@ const RoundManager = {
     HudEngine.updateRoundScore(0, 0);
     PlayerController.money = 800;
     PlayerController.score = 0;
+    PlayerController.kills = 0;
+    PlayerController.deaths = 0;
     PlayerController.armor = 0;
     this.hasDefuseKit = false;
     PlayerController.resetToDefaultPistol(this.playerTeam);
     this.startNewRound();
+    this.updateMenuPanels();
     const overlay = document.getElementById('overlay');
     if (overlay) overlay.style.display = 'none';
-    document.body.requestPointerLock();
+    if (!(typeof TouchControls !== 'undefined' && TouchControls.isEnabled)) {
+      document.body.requestPointerLock();
+    }
   },
 
   joinActiveMatchAsSpectator() {
@@ -96,13 +112,18 @@ const RoundManager = {
     this.applyTeamSpawns();
     PlayerController.money = 800;
     PlayerController.score = 0;
+    PlayerController.kills = 0;
+    PlayerController.deaths = 0;
     PlayerController.armor = 0;
     this.hasDefuseKit = false;
     PlayerController.resetToDefaultPistol(this.playerTeam);
     PlayerController.enterDeathSpectator('Připojeno do hry — hraješ od příštího kola!');
+    this.updateMenuPanels();
     const overlay = document.getElementById('overlay');
     if (overlay) overlay.style.display = 'none';
-    document.body.requestPointerLock();
+    if (!(typeof TouchControls !== 'undefined' && TouchControls.isEnabled)) {
+      document.body.requestPointerLock();
+    }
   },
 
   startNewRound() {
@@ -148,7 +169,7 @@ const RoundManager = {
       const btn = document.createElement('button');
       btn.textContent = `Mapa: ${mName.toUpperCase()}`;
       const isAct = mName === this.currentMapName;
-      btn.style.cssText = `padding:7px 14px; cursor:pointer; font-weight:bold; background:${isAct ? '#f59e0b' : '#334155'}; color:${isAct ? '#000' : '#fff'}; border:2px solid ${isAct ? '#fff' : 'transparent'};`;
+      btn.style.cssText = `padding:7px 14px; cursor:pointer; font-weight:bold; background:${isAct ? '#f59e0b' : '#334155'}; color:${isAct ? '#000' : '#fff'}; border:2px solid ${isAct ? '#fff' : 'transparent'}; border-radius:6px;`;
       btn.onclick = (e) => {
         e.stopPropagation();
         this.changeMap(mName);
@@ -184,6 +205,7 @@ const RoundManager = {
     const inp = document.getElementById('botCountInput');
     if (inp) inp.value = this.botCount;
     if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost) NetworkManager.syncLobbyState();
+    if (typeof MenuManager !== 'undefined' && this.gameState === 'LOBBY') MenuManager.renderLobbyTeams();
   },
 
   changeMap(mapName) {
@@ -198,10 +220,13 @@ const RoundManager = {
   selectTeam(team) {
     this.playerTeam = team;
     this.enemyTeam = team === 'CT' ? 'T' : 'CT';
-    document.getElementById('btnTeamCT').style.borderColor = team === 'CT' ? '#fff' : 'transparent';
-    document.getElementById('btnTeamT').style.borderColor = team === 'T' ? '#fff' : 'transparent';
+    const btnCT = document.getElementById('btnTeamCT');
+    const btnT = document.getElementById('btnTeamT');
+    if (btnCT) btnCT.style.borderColor = team === 'CT' ? '#fff' : 'transparent';
+    if (btnT) btnT.style.borderColor = team === 'T' ? '#fff' : 'transparent';
     PlayerController.resetToDefaultPistol(team);
     if (typeof NetworkManager !== 'undefined' && NetworkManager.isHost) NetworkManager.syncLobbyState();
+    if (typeof MenuManager !== 'undefined' && this.gameState === 'LOBBY') MenuManager.renderLobbyTeams();
   },
 
   checkTeamElimination() {
@@ -280,7 +305,6 @@ const RoundManager = {
       return true;
     }
 
-
     if (this.gameState === 'FREEZE') {
       this.freezeTimer -= dt;
       HudEngine.showBanner(`PŘÍPRAVA NA KOLO: ${Math.max(0, this.freezeTimer).toFixed(1)}s`, 'Nakup zbraně [B] a připrav se na start!', '#facc15');
@@ -326,5 +350,9 @@ const RoundManager = {
 
 window.selectTeam = (team) => RoundManager.selectTeam(team);
 window.changeBotCount = (val) => RoundManager.changeBotCount(val);
-window.importMapFolder = () => loadMapsFromDirectory((c) => { RoundManager.renderMapMenu(); alert(`Načteno map: ${c}`); });
-
+window.importMapFolder = () => loadMapsFromDirectory((c) => {
+  RoundManager.renderMapMenu();
+  if (typeof MenuManager !== 'undefined' && MenuManager.showToast) {
+    MenuManager.showToast(`📂 Načteno souborů s mapami/skiny: ${c}`);
+  }
+});

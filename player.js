@@ -196,7 +196,6 @@ const PlayerController = {
     }
   },
 
-
   fireWeapon() {
     if (this.isReloading || this.shootCooldown > 0 || this.curWep.id === 'c4') return;
     if (this.curWep.id === 'grenade' || this.curWep.id === 'flash' || this.curWep.id === 'smoke') {
@@ -313,9 +312,14 @@ const PlayerController = {
         BombSystem.carrier = null;
         BombSystem.droppedMesh = BombSystem.createC4Model();
         BombSystem.droppedMesh.userData.updateDisplay('--.--');
-        const gx = cam.position.x + dir.x * 2.6, gz = cam.position.z + dir.z * 2.6;
-        BombSystem.droppedMesh.position.set(gx, PhysicsEngine.getFloorHeight(this.ctx.obstacles, gx, gz, cam.position.y) + 0.05, gz);
+        const gx = cam.position.x + dir.x * 2.6;
+        const gz = cam.position.z + dir.z * 2.6;
+        const gy = PhysicsEngine.getFloorHeight(this.ctx.obstacles, gx, gz, cam.position.y) + 0.05;
+        BombSystem.droppedMesh.position.set(gx, gy, gz);
         this.ctx.scene.add(BombSystem.droppedMesh);
+        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+          NetworkManager.send({ type: 'c4_drop', x: +gx.toFixed(2), y: +gy.toFixed(2), z: +gz.toFixed(2) });
+        }
         this.equipBestAvailable();
       }
     } else if (this.activeSlot === 0 || this.activeSlot === 1) {
@@ -350,7 +354,7 @@ const PlayerController = {
     if (!this.isDead) return;
     const targets = [];
     if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
-      targets.push({ name: 'Kámoš (Online)', obj: NetworkManager.remoteMesh, isBomb: false });
+      targets.push({ name: `${NetworkManager.remoteNick} (Online)`, obj: NetworkManager.remoteMesh, isBomb: false });
     }
     this.ctx.enemies.forEach(en => {
       if (en.userData.hp > 0) targets.push({ name: en.userData.name || 'Bot', obj: en, isBomb: false });
@@ -532,9 +536,9 @@ const PlayerController = {
       }
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
-        const resumeBox = document.getElementById('pauseResumeBox');
-        const inMatch = typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY';
-        if (resumeBox) resumeBox.style.display = inMatch ? 'block' : 'none';
+        if (typeof MenuManager !== 'undefined' && MenuManager.syncScreenState) {
+          MenuManager.syncScreenState();
+        }
       }
     });
 

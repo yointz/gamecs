@@ -157,6 +157,26 @@ const BombSystem = {
     }
   },
 
+  receiveNetworkDrop(scene, x, y, z) {
+    if (this.planted) return;
+    if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
+    this.carrier = null;
+    this.droppedMesh = this.createC4Model();
+    this.droppedMesh.userData.updateDisplay('--.--');
+    this.droppedMesh.position.set(x, y, z);
+    scene.add(this.droppedMesh);
+  },
+
+  receiveNetworkPickup(scene) {
+    if (this.droppedMesh) {
+      scene.remove(this.droppedMesh);
+      this.droppedMesh = null;
+    }
+    if (this.carrier === 'player') {
+      this.carrier = null;
+    }
+  },
+
   receiveNetworkPlant(scene, x, y, z, timerLeft = 35.0) {
     if (this.droppedMesh) { scene.remove(this.droppedMesh); this.droppedMesh = null; }
     if (this.bombMesh) { scene.remove(this.bombMesh); this.bombMesh = null; }
@@ -187,10 +207,13 @@ const BombSystem = {
 
     if (this.sites.length === 0) { this.carrier = null; return; }
 
-    // Náhodný výběr nosiče C4 v týmu Terrorists
-    if (playerTeam === 'T') {
+    // Náhodný výběr nosiče C4 v týmu Terrorists (v online hře určí nosiče Host nebo T hráč)
+    const isNetClient = typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost;
+    if (playerTeam === 'T' && !isNetClient) {
       this.carrier = 'player';
-    } else if (enemies.length > 0) {
+    } else if (playerTeam === 'T' && isNetClient && NetworkManager.remoteTeam !== 'T') {
+      this.carrier = 'player';
+    } else if (enemies.length > 0 && !isNetClient) {
       const idx = Math.floor(Math.random() * enemies.length);
       this.carrier = enemies.at(idx);
       this.targetSite = this.sites.at(Math.floor(Math.random() * this.sites.length));
@@ -201,23 +224,30 @@ const BombSystem = {
     // Pokud zemře T-bot s bombou, upustí ji na zem
     if (this.carrier === enemy && !this.planted) {
       this.carrier = null;
+      const dy = enemy.position.y - 0.75;
       this.droppedMesh = this.createC4Model();
-      this.droppedMesh.position.set(enemy.position.x, enemy.position.y - 0.75, enemy.position.z);
+      this.droppedMesh.userData.updateDisplay('--.--');
+      this.droppedMesh.position.set(enemy.position.x, dy, enemy.position.z);
       scene.add(this.droppedMesh);
+      if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+        NetworkManager.send({ type: 'c4_drop', x: +enemy.position.x.toFixed(2), y: +dy.toFixed(2), z: +enemy.position.z.toFixed(2) });
+      }
     }
   },
 
   dropBomb(scene, playerPos, playerDir) {
     if (this.carrier !== 'player' || this.planted) return false;
     this.carrier = null;
+    const dx = playerPos.x + playerDir.x * 1.4;
+    const dy = Math.max(0.05, playerPos.y - 1.65);
+    const dz = playerPos.z + playerDir.z * 1.4;
     this.droppedMesh = this.createC4Model();
     this.droppedMesh.userData.updateDisplay('--.--');
-    this.droppedMesh.position.set(
-      playerPos.x + playerDir.x * 1.4,
-      Math.max(0.05, playerPos.y - 1.65),
-      playerPos.z + playerDir.z * 1.4
-    );
+    this.droppedMesh.position.set(dx, dy, dz);
     scene.add(this.droppedMesh);
+    if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+      NetworkManager.send({ type: 'c4_drop', x: +dx.toFixed(2), y: +dy.toFixed(2), z: +dz.toFixed(2) });
+    }
     return true;
   },
 
@@ -229,6 +259,10 @@ const BombSystem = {
       scene.remove(this.droppedMesh);
       this.droppedMesh = null;
       this.carrier = 'player';
+      AudioEngine.playBuy();
+      if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+        NetworkManager.send({ type: 'c4_pickup' });
+      }
     }
 
     // 2. AI T-Bot s bombou běží na plant a položí ji
@@ -302,8 +336,6 @@ const BombSystem = {
       this.beepTimer -= dt;
       HudEngine.setC4StatusText(`| C4: ${this.timer.toFixed(1)}s`);
 
-      // Kameru po smrti hráče nyní řídí univerzální Spectator v PlayerController (Free-Cam / 3rd-Person)
-
       if (this.bombMesh?.userData.updateDisplay) {
         this.bombMesh.userData.updateDisplay(Math.max(0, this.timer).toFixed(1));
       }
@@ -339,7 +371,8 @@ const BombSystem = {
               PlayerController.hp = Math.max(0, PlayerController.hp - blastDmg);
               PlayerController.updateHud();
               if (PlayerController.hp <= 0) {
-                HudEngine.addKillFeed('C4 Explosives', 'T', 'C4', 'Ty', playerTeam, false);
+                const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
+                HudEngine.addKillFeed('C4 Explosives', 'T', 'C4', myNick, playerTeam, false);
               }
             }
           }
