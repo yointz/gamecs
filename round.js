@@ -55,6 +55,7 @@ const RoundManager = {
     droppedWeapons.forEach(w => scene.remove(w));
     droppedWeapons.length = 0;
     if (typeof BombSystem !== 'undefined') BombSystem.clearVisuals(scene);
+    if (typeof GrenadeSystem !== 'undefined' && GrenadeSystem.clearFires) GrenadeSystem.clearFires(scene);
   },
 
   startSingleplayer() {
@@ -144,11 +145,13 @@ const RoundManager = {
     p.hp = 100;
     p.isDead = false;
     p.isFiring = false;
+    p.slowTimer = 0;
     p.specMode = 'FREE';
     p.specTargetIdx = 0;
     if (p.ctx?.gunGroup) p.ctx.gunGroup.visible = true;
 
     this.clearEntities();
+    if (typeof GadgetSystem !== 'undefined') GadgetSystem.resetRound(this.ctx.scene, died);
     for (let k in p.keys) p.keys[k] = false;
     if (typeof BallisticsEngine !== 'undefined') BallisticsEngine.clearDecals(this.ctx.scene);
 

@@ -1,4 +1,4 @@
-// [VRSTVA 2 - HRÁČ] player.js - Pohyb hráče, přebíjení, recoil, střelba a Spectator
+// [VRSTVA 2 - HRÁČ] player.js - Pohyb hráče, přebíjení, recoil, speciální schopnosti a střelba
 
 const PlayerController = {
   weapons: WEAPON_DB,
@@ -9,6 +9,7 @@ const PlayerController = {
   curWep: null,
   hp: 100,
   armor: 0,
+  hasHelmet: false,
   money: 800,
   score: 0,
   kills: 0,
@@ -31,6 +32,8 @@ const PlayerController = {
   mouseSens: 0.0022,
   isFiring: false,
   shootCooldown: 0,
+  minigunSpin: 0,
+  dashCooldown: 0,
   isReloading: false,
   reloadTimer: 0,
   currentSpread: 0.005,
@@ -41,7 +44,7 @@ const PlayerController = {
   blindAlpha: 0,
   stepTimer: 0,
   isDead: false,
-  specMode: 'FREE', // 'FREE' (volný let mapou) | 'THIRD' (3rd-person za hráčem/botem/C4)
+  specMode: 'FREE', // 'FREE' | 'THIRD'
   specTargetIdx: 0,
   keys: {},
   ray: new THREE.Raycaster(),
@@ -49,7 +52,8 @@ const PlayerController = {
   init(ctx) {
     this.ctx = ctx;
     const w = this.weapons;
-    this.inventory = [null, w.usp, w.knife, [w.grenade, w.flash, w.smoke], w.c4];
+    const nadeList = [w.grenade, w.flash, w.smoke, w.molotov, w.shockwave, w.sonar, w.zerog];
+    this.inventory = [null, w.usp, w.knife, nadeList, w.c4];
     this.curWep = w.usp;
     this.activeSlot = 1;
     this.lastSlot = 2;
@@ -64,11 +68,12 @@ const PlayerController = {
     pistol.reserve = team === 'CT' ? 24 : 40;
     this.inventory[0] = null;
     this.inventory[1] = pistol;
-    this.weapons.grenade.ammo = 0;
-    this.weapons.flash.ammo = 0;
-    this.weapons.smoke.ammo = 0;
+    this.inventory[2] = this.weapons.knife;
+    this.inventory[3].forEach(g => { g.ammo = 0; });
+    this.hasHelmet = false;
     this.lastSlot = 2;
     this.sprayShots = 0;
+    this.minigunSpin = 0;
     this.equipSlot(1);
   },
 
@@ -120,8 +125,9 @@ const PlayerController = {
 
     this.cancelReload();
     this.sprayShots = 0;
+    this.minigunSpin = 0;
     this.ctx.setGunMesh(buildWeaponMesh(this.curWep.id, true));
-    this.ctx.muzzleFlash.position.z = this.curWep.flashZ;
+    this.ctx.muzzleFlash.position.z = this.curWep.flashZ || -0.35;
     this.setZoom(false);
     this.updateHud();
     HudEngine.showSlotBar(this.inventory, this.activeSlot, this.curWep, this.ctx.getPlayerTeam(), BombSystem.carrier === 'player');
@@ -146,7 +152,8 @@ const PlayerController = {
   },
 
   setZoom(state) {
-    this.isZoomed = state && this.curWep.id === 'awp' && !this.isReloading;
+    const canZoom = this.curWep.hasZoom || this.curWep.id === 'awp';
+    this.isZoomed = state && canZoom && !this.isReloading;
     this.ctx.camera.fov = this.isZoomed ? 22 : 75;
     this.ctx.camera.updateProjectionMatrix();
     document.getElementById('scope').style.display = this.isZoomed ? 'block' : 'none';
@@ -157,17 +164,22 @@ const PlayerController = {
 
   spawnTracer(startPos, endPos, colorHex = 0xfef08a) {
     const geo = new THREE.BufferGeometry().setFromPoints([startPos, endPos]);
-    const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.75 });
+    const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 });
     const line = new THREE.Line(geo, mat);
     this.ctx.scene.add(line);
     setTimeout(() => { this.ctx.scene.remove(line); geo.dispose(); mat.dispose(); }, 65);
   },
 
-  spawnNetworkGrenade(gType, x, y, z, vx, vy, vz) {
-    const col = gType === 'flash' ? 0x38bdf8 : (gType === 'smoke' ? 0x94a3b8 : 0x15803d);
+  spawnNetworkGrenade(gType, x, y, z, vx, vy, vz, ownerTeam = 'T', isLocal = false) {
+    if (gType === 'rpg' || gType === 'bfg' || gType === 'bolt' || gType === 'kunai') {
+      GrenadeSystem.spawnProjectile(this.ctx.scene, this.ctx.activeGrenades, gType, new THREE.Vector3(x, y, z), new THREE.Vector3(vx, vy, vz), ownerTeam, isLocal);
+      return;
+    }
+    const colorMap = { flash: 0x38bdf8, smoke: 0x94a3b8, molotov: 0xd97706, shockwave: 0x22d3ee, sonar: 0xfacc15, zerog: 0xa855f7, grenade: 0x15803d };
+    const col = colorMap[gType] || 0x15803d;
     const gMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshLambertMaterial({ color: col }));
     gMesh.position.set(x, y, z);
-    gMesh.userData = { type: gType, vel: new THREE.Vector3(vx, vy, vz), timer: gType === 'flash' ? 1.8 : 2.2 };
+    gMesh.userData = { type: gType, vel: new THREE.Vector3(vx, vy, vz), timer: gType === 'flash' ? 1.8 : 2.2, ownerTeam, isLocal };
     this.ctx.scene.add(gMesh);
     this.ctx.activeGrenades.push(gMesh);
   },
@@ -179,11 +191,12 @@ const PlayerController = {
 
     const pos = this.ctx.camera.position;
     const vel = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion).multiplyScalar(22).add(new THREE.Vector3(0, 4.5, 0));
-    this.spawnNetworkGrenade(gType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z);
+    const team = this.ctx.getPlayerTeam();
+    this.spawnNetworkGrenade(gType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
 
     if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
       NetworkManager.send({
-        type: 'grenade_throw', gType,
+        type: 'grenade_throw', gType, ownerTeam: team,
         x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
         vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
       });
@@ -196,22 +209,107 @@ const PlayerController = {
     }
   },
 
+  // Vrhání Jett Kunai (1 nůž levým tlačítkem nebo vějíř 5 nožů pravým tlačítkem)
+  throwKunai(burstAll = false) {
+    if (this.curWep.ammo <= 0) return;
+    const count = burstAll ? this.curWep.ammo : 1;
+    this.curWep.ammo -= count;
+    const pos = this.ctx.camera.position;
+    const team = this.ctx.getPlayerTeam();
+
+    for (let i = 0; i < count; i++) {
+      const spreadYaw = burstAll ? (i - (count - 1) / 2) * 0.08 : 0;
+      const q = this.ctx.camera.quaternion.clone();
+      const euler = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      euler.y += spreadYaw;
+      const vel = new THREE.Vector3(0, 0, -1).applyEuler(euler).multiplyScalar(38);
+      this.spawnNetworkGrenade('kunai', pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
+
+      if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+        NetworkManager.send({
+          type: 'grenade_throw', gType: 'kunai', ownerTeam: team,
+          x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
+          vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
+        });
+      }
+    }
+
+    AudioEngine.playShoot(520);
+    if (this.curWep.ammo <= 0) {
+      this.inventory[2] = this.weapons.knife;
+      this.equipSlot(2);
+    } else {
+      this.updateHud();
+    }
+  },
+
+  // Pravé tlačítko myši: Zoom | Linked Sword Lunge | Cyber Katana Dash | Tempora X-1 Time Recall | Jett Kunai Burst
+  handleSecondaryAction() {
+    const id = this.curWep.id;
+    if (id === 'tempora' && typeof GadgetSystem !== 'undefined') {
+      GadgetSystem.triggerTimeRecall();
+      return;
+    }
+    if (id === 'kunai') {
+      this.throwKunai(true);
+      return;
+    }
+    if ((id === 'katana' || id === 'linkedsword') && this.dashCooldown <= 0) {
+      const cam = this.ctx.camera;
+      const fwd = new THREE.Vector3(-Math.sin(cam.rotation.y), 0, -Math.cos(cam.rotation.y));
+      const dist = id === 'katana' ? 6.0 : 3.6;
+      const steps = 6;
+      for (let s = 1; s <= steps; s++) {
+        const testPos = cam.position.clone().addScaledVector(fwd, (dist / steps) * s);
+        if (!PhysicsEngine.checkCollision(this.ctx.obstacles, testPos, this.eyeHeight)) {
+          cam.position.copy(testPos);
+        } else {
+          break;
+        }
+      }
+      if (id === 'linkedsword') this.velY = 4.5;
+      this.dashCooldown = id === 'katana' ? 2.5 : 1.6;
+      AudioEngine.playShoot(480);
+      this.fireWeapon();
+      return;
+    }
+    this.setZoom(!this.isZoomed);
+  },
+
   fireWeapon() {
+    // Pokud hráč ovládá FPV Dron, levé tlačítko myši ho odpálí!
+    if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) {
+      GadgetSystem.detonateDrone(this.ctx.scene, this.ctx.enemies, this.ctx.camera);
+      return;
+    }
+
     if (this.isReloading || this.shootCooldown > 0 || this.curWep.id === 'c4') return;
-    if (this.curWep.id === 'grenade' || this.curWep.id === 'flash' || this.curWep.id === 'smoke') {
+
+    if (this.curWep.slot === 3) {
       this.shootCooldown = this.curWep.rate;
       this.throwGrenade(this.curWep.id);
       return;
     }
 
-    const isKnife = this.curWep.id === 'knife';
-    if (!isKnife && this.curWep.ammo <= 0) {
+    if (this.curWep.id === 'kunai') {
+      this.shootCooldown = this.curWep.rate;
+      this.throwKunai(false);
+      return;
+    }
+
+    // Minigun potřebuje 0.45s roztočení hlavní před výstřelem
+    if (this.curWep.id === 'minigun' && this.minigunSpin < 0.45) {
+      return;
+    }
+
+    const isMelee = this.curWep.slot === 2;
+    if (!isMelee && this.curWep.ammo <= 0) {
       this.startReload();
       return;
     }
     this.shootCooldown = this.curWep.rate;
 
-    if (!isKnife) {
+    if (!isMelee) {
       this.curWep.ammo--;
       this.ctx.muzzleFlash.visible = true;
       setTimeout(() => this.ctx.muzzleFlash.visible = false, 45);
@@ -222,86 +320,114 @@ const PlayerController = {
       this.sprayShots++;
       this.sprayResetTimer = 0.35;
     } else {
-      this.ctx.gunGroup.position.z = -0.68;
+      this.ctx.gunGroup.position.z = -0.72;
     }
 
     this.updateHud();
     AudioEngine.playShoot(this.curWep.freq);
     if (this.isZoomed) setTimeout(() => this.setZoom(false), 60);
 
-    const sp = isKnife ? 0 : this.currentSpread;
-    const sprayClimb = isKnife ? 0 : Math.min(0.065, Math.max(0, this.sprayShots - 2) * (this.curWep.sprayStep || 0.004));
-    const rx = (Math.random() - 0.5) * sp * 2;
-    const ry = ((Math.random() - 0.5) * sp * 2) + sprayClimb;
+    // === PROJEKTILOVÉ ZBRANĚ (RPG-7, BFG 9000, Half-Life Crossbow) ===
+    if (this.curWep.isProjectile) {
+      const pType = this.curWep.id === 'rpg7' ? 'rpg' : (this.curWep.id === 'bfg9000' ? 'bfg' : 'bolt');
+      const spd = pType === 'bfg' ? 14 : (pType === 'rpg' ? 28 : 55);
+      const pos = this.ctx.camera.position;
+      const vel = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion).multiplyScalar(spd);
+      const team = this.ctx.getPlayerTeam();
+      this.spawnNetworkGrenade(pType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
 
-    this.ray.near = 0.1;
-    this.ray.far = isKnife ? 3.5 : 150;
-    this.ray.setFromCamera(new THREE.Vector2(rx, ry), this.ctx.camera);
+      if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+        NetworkManager.send({
+          type: 'grenade_throw', gType: pType, ownerTeam: team,
+          x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
+          vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
+        });
+      }
+      return;
+    }
 
-    // Do cílů střelby zahrneme jen živé boty a živého online hráče
+    // === BROKOVNICE (8 nebo 14 broků najednou) & STANDARDNÍ ZBRANĚ ===
+    const pellets = this.curWep.pellets || 1;
     const targets = this.ctx.enemies.filter(en => en.userData.hp > 0);
     if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
       targets.push(NetworkManager.remoteMesh);
     }
 
-    const endPoint = BallisticsEngine.processShot({
-      scene: this.ctx.scene,
-      ray: this.ray,
-      enemies: targets,
-      obstacles: this.ctx.obstacles,
-      weapon: this.curWep,
-      onEnemyHit: (hitEnemy, isHead, dmg) => {
-        if (isHead) AudioEngine.playHeadshot();
+    const muzzleWorld = new THREE.Vector3();
+    this.ctx.muzzleFlash.getWorldPosition(muzzleWorld);
+    const tracerColor = this.curWep.id === 'tempora' ? 0xfacc15 : 0xfef08a;
 
-        if (hitEnemy.userData.isRemotePlayer && typeof NetworkManager !== 'undefined') {
-          const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
-          NetworkManager.send({ type: 'hit', dmg: finalDmg, isHead, wep: this.curWep.name });
-          return;
-        }
+    for (let p = 0; p < pellets; p++) {
+      const sp = isMelee ? 0 : this.currentSpread;
+      const sprayClimb = isMelee ? 0 : Math.min(0.065, Math.max(0, this.sprayShots - 2) * (this.curWep.sprayStep || 0.004));
+      const rx = (Math.random() - 0.5) * sp * 2;
+      const ry = ((Math.random() - 0.5) * sp * 2) + sprayClimb;
 
-        if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) {
-          const bIdx = this.ctx.enemies.indexOf(hitEnemy);
-          if (bIdx !== -1) {
-            const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
-            NetworkManager.send({ type: 'bot_hit', idx: bIdx, dmg: finalDmg, isHead, wep: this.curWep.name });
+      this.ray.near = 0.1;
+      this.ray.far = isMelee ? (this.curWep.meleeRange || 3.5) : 150;
+      this.ray.setFromCamera(new THREE.Vector2(rx, ry), this.ctx.camera);
+
+      const endPoint = BallisticsEngine.processShot({
+        scene: this.ctx.scene,
+        ray: this.ray,
+        enemies: targets,
+        obstacles: this.ctx.obstacles,
+        weapon: this.curWep,
+        onEnemyHit: (hitEnemy, isHead, dmg) => {
+          if (isHead) AudioEngine.playHeadshot();
+
+          // Tempora X-1 zpomalí zasaženého nepřítele o 60 % na 1.5s
+          if (this.curWep.id === 'tempora') {
+            hitEnemy.userData.slowTimer = 1.5;
           }
-          return;
+
+          if (hitEnemy.userData.isRemotePlayer && typeof NetworkManager !== 'undefined') {
+            const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
+            NetworkManager.send({ type: 'hit', dmg: finalDmg, isHead, wep: this.curWep.name, slow: this.curWep.id === 'tempora' });
+            return;
+          }
+
+          if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open && !NetworkManager.isHost) {
+            const bIdx = this.ctx.enemies.indexOf(hitEnemy);
+            if (bIdx !== -1) {
+              const finalDmg = isHead ? Math.round(dmg * 2.5) : dmg;
+              NetworkManager.send({ type: 'bot_hit', idx: bIdx, dmg: finalDmg, isHead, wep: this.curWep.name });
+            }
+            return;
+          }
+
+          hitEnemy.userData.hp -= isHead ? Math.round(dmg * 2.5) : dmg;
+          if (hitEnemy.userData.hp <= 0 && !hitEnemy.userData.isDying) {
+            const pTeam = this.ctx.getPlayerTeam();
+            const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
+            HudEngine.addKillFeed(myNick, pTeam, this.curWep.name, hitEnemy.userData.name || 'Nepřítel', hitEnemy.userData.team, isHead);
+            BombSystem.onEnemyKilled(this.ctx.scene, hitEnemy);
+            hitEnemy.userData.hp = 0;
+            hitEnemy.userData.isDying = true;
+            hitEnemy.userData.deathProgress = 0;
+            this.kills++;
+            this.score += isHead ? 200 : 100;
+            this.money += isMelee ? 1500 : (isHead ? 500 : 300);
+            this.updateHud();
+            this.ctx.onTeamElimination();
+          }
         }
+      });
 
-        hitEnemy.userData.hp -= isHead ? Math.round(dmg * 2.5) : dmg;
-        if (hitEnemy.userData.hp <= 0) {
-          const pTeam = this.ctx.getPlayerTeam();
-          const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Ty';
-          HudEngine.addKillFeed(myNick, pTeam, this.curWep.name, hitEnemy.userData.name || 'Nepřítel', hitEnemy.userData.team, isHead);
-          BombSystem.onEnemyKilled(this.ctx.scene, hitEnemy);
-
-          // Plynulý pád mrtvého vojáka na zem (zůstane ležet až do konce kola)
-          hitEnemy.userData.hp = 0;
-          hitEnemy.userData.isDying = true;
-          hitEnemy.userData.deathProgress = 0;
-
-          this.kills++;
-          this.score += isHead ? 200 : 100;
-          this.money += isKnife ? 1500 : (isHead ? 500 : 300);
-          this.updateHud();
-          this.ctx.onTeamElimination();
+      if (!isMelee && p < 3) {
+        this.spawnTracer(muzzleWorld, endPoint, tracerColor);
+        if (p === 0 && typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
+          NetworkManager.send({
+            type: 'shoot', freq: this.curWep.freq,
+            sx: +muzzleWorld.x.toFixed(2), sy: +muzzleWorld.y.toFixed(2), sz: +muzzleWorld.z.toFixed(2),
+            ex: +endPoint.x.toFixed(2), ey: +endPoint.y.toFixed(2), ez: +endPoint.z.toFixed(2)
+          });
         }
       }
-    });
+    }
 
-    if (!isKnife) {
-      const muzzleWorld = new THREE.Vector3();
-      this.ctx.muzzleFlash.getWorldPosition(muzzleWorld);
-      this.spawnTracer(muzzleWorld, endPoint, 0xfef08a);
-      this.currentSpread = Math.min(0.06, this.currentSpread + (this.curWep.sprayStep || 0.004) * 1.6);
-
-      if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
-        NetworkManager.send({
-          type: 'shoot', freq: this.curWep.freq,
-          sx: +muzzleWorld.x.toFixed(2), sy: +muzzleWorld.y.toFixed(2), sz: +muzzleWorld.z.toFixed(2),
-          ex: +endPoint.x.toFixed(2), ey: +endPoint.y.toFixed(2), ez: +endPoint.z.toFixed(2)
-        });
-      }
+    if (!isMelee) {
+      this.currentSpread = Math.min(0.08, this.currentSpread + (this.curWep.sprayStep || 0.004) * 1.6);
     }
   },
 
@@ -313,7 +439,8 @@ const PlayerController = {
         BombSystem.carrier = null;
         BombSystem.droppedMesh = BombSystem.createC4Model();
         BombSystem.droppedMesh.userData.updateDisplay('--.--');
-        const gx = cam.position.x + dir.x * 2.6, gz = cam.position.z + dir.z * 2.6;
+        const gx = cam.position.x + dir.x * 2.6;
+        const gz = cam.position.z + dir.z * 2.6;
         const gy = PhysicsEngine.getFloorHeight(this.ctx.obstacles, gx, gz, cam.position.y) + 0.05;
         BombSystem.droppedMesh.position.set(gx, gy, gz);
         this.ctx.scene.add(BombSystem.droppedMesh);
@@ -336,6 +463,7 @@ const PlayerController = {
   },
 
   enterDeathSpectator(reasonText = 'Jsi mrtvý') {
+    if (typeof GadgetSystem !== 'undefined') GadgetSystem.exitDroneMode(this.ctx.scene, false);
     this.isDead = true;
     this.deaths++;
     this.hp = 0;
@@ -354,7 +482,7 @@ const PlayerController = {
     if (!this.isDead) return;
     const targets = [];
     if (typeof NetworkManager !== 'undefined' && NetworkManager.remoteMesh && !NetworkManager.remoteDead) {
-      targets.push({ name: NetworkManager.remoteNick || 'Kámoš', obj: NetworkManager.remoteMesh, isBomb: false });
+      targets.push({ name: `${NetworkManager.remoteNick} (Online)`, obj: NetworkManager.remoteMesh, isBomb: false });
     }
     this.ctx.enemies.forEach(en => {
       if (en.userData.hp > 0) targets.push({ name: en.userData.name || 'Bot', obj: en, isBomb: false });
@@ -417,6 +545,26 @@ const PlayerController = {
       return;
     }
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
+    if (this.dashCooldown > 0) this.dashCooldown -= dt;
+
+    // Animace rotace hlavní Minigunu a gyroskopického prstence Tempora X-1
+    const gunChild = this.ctx.gunGroup?.children?.[0];
+    if (gunChild?.userData?.chronoRing) {
+      gunChild.userData.chronoRing.rotation.z += dt * (this.isFiring ? 14 : 3);
+    }
+    if (this.curWep.id === 'minigun') {
+      if (this.isFiring && this.isControlActive()) {
+        this.minigunSpin = Math.min(0.6, this.minigunSpin + dt);
+      } else {
+        this.minigunSpin = Math.max(0, this.minigunSpin - dt * 0.8);
+      }
+      if (gunChild?.userData?.minigunBarrels) {
+        gunChild.userData.minigunBarrels.rotation.z += dt * this.minigunSpin * 35;
+      }
+    }
+
+    // Pokud hráč právě řídí FPV Dron, tělo hráče stojí na místě a nechodí
+    if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) return;
 
     if (this.sprayResetTimer > 0) {
       this.sprayResetTimer -= dt;
@@ -456,7 +604,12 @@ const PlayerController = {
       this.eyeHeight += (targetEye - this.eyeHeight) * 14 * dt;
       cam.position.y += (this.eyeHeight - prevEye);
 
-      const speed = (this.isZoomed ? 4.5 : (isCrouching ? 4.2 : 9.0)) * dt;
+      // Speed Boots (+15 % rychlost) a zpomalení od Tempora X-1
+      const bootMult = (typeof GadgetSystem !== 'undefined' && GadgetSystem.hasSpeedBoots) ? 1.15 : 1.0;
+      const slowMult = (this.slowTimer > 0) ? 0.4 : 1.0;
+      if (this.slowTimer > 0) this.slowTimer -= dt;
+
+      const speed = (this.isZoomed ? 4.5 : (isCrouching ? 4.2 : 9.0)) * bootMult * slowMult * dt;
       const fwd = new THREE.Vector3(-Math.sin(cam.rotation.y), 0, -Math.cos(cam.rotation.y));
       const right = new THREE.Vector3(Math.cos(cam.rotation.y), 0, -Math.sin(cam.rotation.y));
       const move = new THREE.Vector3();
@@ -479,11 +632,15 @@ const PlayerController = {
       const nextZ = cam.position.clone().add(new THREE.Vector3(0, 0, move.z));
       if (!PhysicsEngine.checkCollision(obs, nextZ, this.eyeHeight)) cam.position.z = nextZ.z;
 
-      if (this.keys.Space && this.canJump) {
-        this.velY = 7.8;
+      // Gravity Coil (0.5x gravitace) a Zero-G sféra
+      const inZeroG = typeof GadgetSystem !== 'undefined' && GadgetSystem.isInsideZeroG(cam.position);
+      const gravMult = inZeroG ? -0.15 : ((typeof GadgetSystem !== 'undefined' && GadgetSystem.hasGravityCoil) ? 0.5 : 1.0);
+
+      if (this.keys.Space && (this.canJump || inZeroG)) {
+        this.velY = inZeroG ? 4.5 : 7.8;
         this.canJump = false;
       }
-      this.velY -= 19.8 * dt;
+      this.velY -= 19.8 * gravMult * dt;
       cam.position.y += this.velY * dt;
 
       const groundY = PhysicsEngine.getFloorHeight(obs, cam.position.x, cam.position.z, cam.position.y - this.eyeHeight) + this.eyeHeight;
@@ -531,13 +688,20 @@ const PlayerController = {
       }
       if (menu.style.display !== 'block') {
         overlay.style.display = document.pointerLockElement === document.body ? 'none' : 'flex';
-        if (typeof MenuManager !== 'undefined') MenuManager.syncScreenState();
+        if (typeof MenuManager !== 'undefined' && MenuManager.syncScreenState) {
+          MenuManager.syncScreenState();
+        }
       }
     });
 
     document.addEventListener('mousemove', e => {
       if (document.pointerLockElement !== document.body) return;
       const sens = this.isZoomed ? (this.mouseSens * 0.36) : this.mouseSens;
+      if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) {
+        GadgetSystem.droneYaw -= e.movementX * sens;
+        GadgetSystem.dronePitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, GadgetSystem.dronePitch - e.movementY * sens));
+        return;
+      }
       this.ctx.camera.rotation.y -= e.movementX * sens;
       this.ctx.camera.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.ctx.camera.rotation.x - e.movementY * sens));
     });
@@ -549,10 +713,7 @@ const PlayerController = {
         return;
       }
       if (menu.style.display === 'block') {
-        if (e.code === 'Digit6') ShopSystem.buyAmmo(0);
-        if (e.code === 'Digit7') ShopSystem.buyAmmo(1);
-        if (e.code === 'Digit8') ShopSystem.buyKevlar();
-        if (e.code === 'Digit9' && window.buyDefuse) window.buyDefuse();
+        if (typeof ShopSystem !== 'undefined') ShopSystem.handleKey(e.code);
         return;
       }
       if (e.code === 'Digit1') this.equipSlot(0);
@@ -561,6 +722,10 @@ const PlayerController = {
       if (e.code === 'Digit4') this.equipSlot(3);
       if (e.code === 'Digit5') this.equipSlot(4);
       if (e.code === 'KeyQ') this.equipPreviousWeapon();
+      if (e.code === 'KeyN' && typeof GadgetSystem !== 'undefined') GadgetSystem.toggleNightVision();
+      if (e.code === 'KeyH' && typeof GadgetSystem !== 'undefined') GadgetSystem.useMedkit();
+      if (e.code === 'KeyV' && typeof GadgetSystem !== 'undefined') GadgetSystem.placeClaymore(this.ctx.scene, this.ctx.camera, this.ctx.obstacles);
+      if (e.code === 'KeyF' && typeof GadgetSystem !== 'undefined') GadgetSystem.deployDrone(this.ctx.scene, this.ctx.camera);
       if (this.isDead) {
         if (e.code === 'Space') this.cycleSpectator(false);
         return;
@@ -583,7 +748,7 @@ const PlayerController = {
       }
       if (typeof RoundManager !== 'undefined' && RoundManager.gameState === 'FREEZE') return;
       if (e.button === 2) {
-        this.setZoom(!this.isZoomed);
+        this.handleSecondaryAction();
         return;
       }
       if (e.button === 0) {

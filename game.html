@@ -110,6 +110,7 @@
   <script src="player.js"></script>
   <script src="ballistics.js"></script>
   <script src="grenades.js"></script>
+  <script src="gadgets.js"></script>
   <script src="enemy.js"></script>
   <script src="bomb.js"></script>
   <script src="guns.js"></script>
@@ -163,6 +164,14 @@
       onTeamElimination: () => RoundManager.checkTeamElimination()
     });
 
+    if (typeof GadgetSystem !== 'undefined') {
+      GadgetSystem.init({
+        scene, camera, obstacles, enemies,
+        getFloorHeight, checkCollision,
+        getPlayerTeam: () => RoundManager.playerTeam,
+        onTeamElimination: () => RoundManager.checkTeamElimination()
+      });
+    }
     ScoreboardManager.init();
     TouchControls.init();
     MenuManager.init();
@@ -185,6 +194,7 @@
       const overlayHidden = document.getElementById('overlay')?.style.display === 'none';
       TouchControls.updateVisibility(overlayHidden && RoundManager.gameState !== 'MENU' && RoundManager.gameState !== 'LOBBY');
       PlayerController.update(dt);
+      if (typeof GadgetSystem !== 'undefined') GadgetSystem.update(dt, GadgetSystem.ctx);
       NetworkManager.update(dt);
       GrenadeSystem.update(dt, {
         scene, camera, obstacles, enemies, activeGrenades, activeSmokes,

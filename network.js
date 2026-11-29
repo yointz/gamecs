@@ -1,7 +1,6 @@
-// [VRSTVA 2 - SÍŤ] network.js - Online Multiplayer (PeerJS WebRTC), synchronizace animací/zbraní a Server List
+// [VRSTVA 2 - SÍŤ] network.js - Online Multiplayer (PeerJS WebRTC) + Veřejný Server List
 
 const NetworkManager = {
-  // Volitelné: Vlož URL své bezplatné Firebase Realtime DB
   LOBBY_API_URL: 'https://gamecs-4f479-default-rtdb.europe-west1.firebasedatabase.app/servers',
 
   peer: null,
@@ -15,10 +14,12 @@ const NetworkManager = {
   timeSyncTimer: 0,
   botSyncTimer: 0,
   remoteMesh: null,
+  remoteDroneMesh: null,
   remoteTeam: 'T',
   remoteDead: false,
   remoteMoving: false,
   remoteCrouch: false,
+  remoteSonarTimer: 0,
   remoteNick: 'Kámoš',
   remoteKills: 0,
   remoteDeaths: 0,
@@ -30,17 +31,12 @@ const NetworkManager = {
     window.addEventListener('beforeunload', () => this.stopServer());
   },
 
-  // Vytvoření 3D kloubové postavy kamaráda (s jeho týmovým skinem a drženou zbraní)
   spawnRemotePlayer(team) {
     if (this.remoteMesh) this.ctx.scene.remove(this.remoteMesh);
     this.remoteTeam = team;
     const defWep = team === 'CT' ? 'usp' : 'glock';
-    this.remoteWeaponId = defWep;
     this.remoteMesh = typeof createEnemyModel === 'function' ? createEnemyModel(team, defWep) : new THREE.Group();
-    this.remoteMesh.userData.name = `${this.remoteNick} (Online)`;
-    this.remoteMesh.userData.team = team;
-    this.remoteMesh.userData.hp = 100;
-    this.remoteMesh.userData.isRemotePlayer = true;
+    this.remoteMesh.userData = { name: `${this.remoteNick} (Online)`, team, hp: 100, isRemotePlayer: true };
     this.ctx.scene.add(this.remoteMesh);
   },
 
@@ -49,14 +45,15 @@ const NetworkManager = {
       this.ctx.scene.remove(this.remoteMesh);
       this.remoteMesh = null;
     }
+    if (this.remoteDroneMesh) {
+      this.ctx.scene.remove(this.remoteDroneMesh);
+      this.remoteDroneMesh = null;
+    }
   },
 
   // 1. ZALOŽENÍ SERVERU (HOST)
   hostGame() {
-    if (typeof Peer === 'undefined') {
-      if (typeof MenuManager !== 'undefined') MenuManager.showToast('Chybí knihovna PeerJS!', '#ef4444');
-      return;
-    }
+    if (typeof Peer === 'undefined') return;
     const nameInput = document.getElementById('srvNameInput')?.value.trim();
     this.serverName = nameInput || `CS 1.6 CZ (${RoundManager.currentMapName})`;
 
@@ -65,17 +62,13 @@ const NetworkManager = {
     this.peer = new Peer(shortId);
     this.isHost = true;
 
-    this.peer.on('error', (err) => {
-      this.updateNetStatus(`🔴 Chyba serveru: ${err.type || 'Nelze vytvořit'}`);
-    });
-
     this.peer.on('open', (id) => {
       this.myId = id;
       this.isOnline = true;
       this.updateNetStatus(`🟢 Server běží [ID: ${id}]`);
       RoundManager.enterLobby();
       if (typeof MenuManager !== 'undefined') {
-        MenuManager.updateLobbyView();
+        MenuManager.renderLobbyTeams();
         MenuManager.showToast(`Server založen! ID: ${id}`, '#10b981');
       }
       this.publishHeartbeat();
@@ -102,7 +95,7 @@ const NetworkManager = {
 
     this.peer.on('error', (err) => {
       this.updateNetStatus(`🔴 Chyba spojení: ${err.type || 'Server neodpovídá'}`);
-      if (typeof MenuManager !== 'undefined') MenuManager.showToast('Server neodpovídá nebo neexistuje.', '#ef4444');
+      if (typeof MenuManager !== 'undefined') MenuManager.showToast('Server nenalezen nebo neodpovídá.', '#ef4444');
     });
 
     this.peer.on('open', (id) => {
@@ -123,6 +116,7 @@ const NetworkManager = {
       const myNick = typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Hráč';
       this.send({ type: 'client_hello', nick: myNick });
 
+      // Pokud Host už hraje zápas, NEVRACÍME ho do Lobby
       if (this.isHost && RoundManager.gameState !== 'LOBBY' && RoundManager.gameState !== 'MENU') {
         this.remoteDead = true;
         if (this.remoteMesh) this.remoteMesh.visible = false;
@@ -140,16 +134,13 @@ const NetworkManager = {
           c4Timer: BombSystem.timer,
           c4Pos: BombSystem.bombMesh ? { x: BombSystem.bombMesh.position.x, y: BombSystem.bombMesh.position.y, z: BombSystem.bombMesh.position.z } : null
         });
-        if (typeof MenuManager !== 'undefined') MenuManager.showToast('Hráč se připojil do rozehraného zápasu!', '#38bdf8');
+        if (typeof MenuManager !== 'undefined') MenuManager.showToast('Druhý hráč se připojil do rozehraného zápasu!', '#38bdf8');
         return;
       }
 
-      this.updateNetStatus('🟢 Připojeno v Lobby!');
+      this.updateNetStatus(`🟢 Připojeno v Lobby!`);
       RoundManager.enterLobby();
-      if (typeof MenuManager !== 'undefined') {
-        MenuManager.updateLobbyView();
-        MenuManager.showToast('Spojení navázáno — jste v Lobby!', '#10b981');
-      }
+      if (typeof MenuManager !== 'undefined') MenuManager.renderLobbyTeams();
 
       if (this.isHost) this.syncLobbyState();
     });
@@ -158,16 +149,15 @@ const NetworkManager = {
 
     this.conn.on('close', () => {
       this.updateNetStatus('🔴 Spojení ukončeno.');
+      const wasHost = this.isHost;
       this.removeRemotePlayer();
       this.conn = null;
-      if (typeof MenuManager !== 'undefined') {
-        MenuManager.showToast(`${this.remoteNick} se odpojil ze hry.`, '#ef4444');
-        if (!this.isHost && RoundManager.gameState !== 'MENU') {
-          this.disconnect();
-          RoundManager.enterMenu();
-        } else if (RoundManager.gameState === 'LOBBY') {
-          MenuManager.updateLobbyView();
-        }
+      this.isOnline = false;
+      if (typeof MenuManager !== 'undefined') MenuManager.showToast('Protihráč se odpojil.', '#ef4444');
+      if (!wasHost && typeof RoundManager !== 'undefined' && RoundManager.gameState !== 'MENU') {
+        RoundManager.enterMenu();
+      } else if (typeof MenuManager !== 'undefined') {
+        MenuManager.renderLobbyTeams();
       }
     });
   },
@@ -188,28 +178,26 @@ const NetworkManager = {
       hostNick: myNick,
       botCount: RoundManager.botCount
     });
-    if (typeof MenuManager !== 'undefined') MenuManager.updateLobbyView();
+    if (typeof MenuManager !== 'undefined') MenuManager.renderLobbyTeams();
   },
 
-  // Zpracování příchozích dat od kamaráda
   handlePacket(msg) {
     if (!msg || !msg.type) return;
 
     if (msg.type === 'client_hello') {
       if (msg.nick) this.remoteNick = msg.nick;
       if (this.isHost) this.syncLobbyState();
-      if (typeof MenuManager !== 'undefined') MenuManager.updateLobbyView();
+      if (typeof MenuManager !== 'undefined') MenuManager.renderLobbyTeams();
     }
 
     if (msg.type === 'lobby_sync') {
       if (msg.hostNick) this.remoteNick = msg.hostNick;
       const myNewTeam = msg.hostTeam === 'CT' ? 'T' : 'CT';
       RoundManager.changeMap(msg.map);
-      RoundManager.renderMapMenu();
       RoundManager.selectTeam(myNewTeam);
       RoundManager.changeBotCount(msg.botCount);
       this.spawnRemotePlayer(msg.hostTeam);
-      if (typeof MenuManager !== 'undefined') MenuManager.updateLobbyView();
+      if (typeof MenuManager !== 'undefined') MenuManager.renderLobbyTeams();
     }
 
     if (msg.type === 'start_match') {
@@ -271,7 +259,33 @@ const NetworkManager = {
     }
 
     if (msg.type === 'grenade_throw' && typeof PlayerController !== 'undefined') {
-      PlayerController.spawnNetworkGrenade(msg.gType, msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz);
+      PlayerController.spawnNetworkGrenade(msg.gType, msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz, msg.ownerTeam || this.remoteTeam, false);
+    }
+
+    if (msg.type === 'claymore_place' && typeof GadgetSystem !== 'undefined') {
+      GadgetSystem.spawnClaymoreMesh(this.ctx.scene, msg.x, msg.y, msg.z, msg.ry, msg.team || this.remoteTeam, false);
+    }
+
+    if (msg.type === 'drone_sync') {
+      if (!this.remoteDroneMesh && typeof buildWeaponMesh === 'function') {
+        this.remoteDroneMesh = buildWeaponMesh('drone_model', false);
+        this.ctx.scene.add(this.remoteDroneMesh);
+      }
+      if (this.remoteDroneMesh) {
+        this.remoteDroneMesh.visible = true;
+        this.remoteDroneMesh.position.set(msg.x, msg.y, msg.z);
+        this.remoteDroneMesh.rotation.y = msg.ry;
+      }
+    }
+
+    if (msg.type === 'drone_boom') {
+      if (this.remoteDroneMesh) {
+        this.ctx.scene.remove(this.remoteDroneMesh);
+        this.remoteDroneMesh = null;
+      }
+      if (typeof GadgetSystem !== 'undefined') {
+        GadgetSystem.createExplosion(this.ctx.scene, new THREE.Vector3(msg.x, msg.y, msg.z), 175, 6.0, 'FPV Dron', msg.team || this.remoteTeam, RoundManager.ctx?.enemies || [], this.ctx.camera, false);
+      }
     }
 
     if (msg.type === 'bots_sync' && !this.isHost && typeof syncNetworkBots === 'function') {
@@ -282,9 +296,10 @@ const NetworkManager = {
       const bot = RoundManager.ctx.enemies[msg.idx];
       if (bot && bot.userData.hp > 0) {
         bot.userData.hp -= msg.dmg;
-        if (bot.userData.hp <= 0) {
+        if (bot.userData.hp <= 0 && !bot.userData.isDying) {
           HudEngine.addKillFeed(this.remoteNick, this.remoteTeam, msg.wep || 'Zbraň', bot.userData.name || 'Bot', bot.userData.team, msg.isHead);
           BombSystem.onEnemyKilled(this.ctx.scene, bot);
+          bot.userData.hp = 0;
           bot.userData.isDying = true;
           bot.userData.deathProgress = 0;
           RoundManager.checkTeamElimination();
@@ -300,26 +315,22 @@ const NetworkManager = {
 
       const wasDead = this.remoteDead;
       this.remoteDead = !!msg.dead;
-
-      // Při smrti protihráče spustíme plynulý pád na zem místo okamžitého zmizení
       if (this.remoteDead && !wasDead) {
         this.remoteMesh.userData.isDying = true;
         this.remoteMesh.userData.deathProgress = 0;
       } else if (!this.remoteDead && wasDead) {
         this.remoteMesh.userData.isDying = false;
-        this.remoteMesh.userData.deathProgress = 0;
         this.remoteMesh.rotation.x = 0;
         if (this.remoteMesh.userData.bodyPivot) this.remoteMesh.userData.bodyPivot.position.y = 0;
       }
 
       if (!this.remoteDead) {
         this.remoteMesh.visible = true;
-        this.remoteMoving = Math.hypot(msg.x - this.remoteMesh.position.x, msg.z - this.remoteMesh.position.z) > 0.015;
-        this.remoteCrouch = !!msg.crouch;
         this.remoteMesh.position.set(msg.x, msg.y - 0.8, msg.z);
         this.remoteMesh.rotation.y = msg.ry + Math.PI;
+        this.remoteMoving = !!msg.moving;
+        this.remoteCrouch = !!msg.crouch;
         if (msg.wep && typeof setCharacterWeapon === 'function') {
-          this.remoteWeaponId = msg.wep;
           setCharacterWeapon(this.remoteMesh, msg.wep);
         }
       }
@@ -327,14 +338,20 @@ const NetworkManager = {
     }
 
     if (msg.type === 'shoot') {
-      AudioEngine.playShoot(msg.freq || 160);
-      PlayerController.spawnTracer(new THREE.Vector3(msg.sx, msg.sy, msg.sz), new THREE.Vector3(msg.ex, msg.ey, msg.ez), 0xef4444);
+      const startP = new THREE.Vector3(msg.sx, msg.sy, msg.sz);
+      const dist = this.ctx?.camera ? this.ctx.camera.position.distanceTo(startP) : 0;
+      const vol = Math.max(0, 0.3 * (1 - dist / 35));
+      AudioEngine.playShoot(msg.freq || 160, vol);
+      PlayerController.spawnTracer(startP, new THREE.Vector3(msg.ex, msg.ey, msg.ez), 0xef4444);
     }
 
     if (msg.type === 'hit') {
       if (PlayerController.isDead || RoundManager.gameState !== 'PLAYING') return;
       if (msg.isHead) AudioEngine.playHeadshot();
+      if (msg.slow) PlayerController.slowTimer = 1.5;
+
       let dmg = msg.dmg;
+      if (msg.isHead && !PlayerController.hasHelmet) dmg = Math.round(dmg * 1.25);
       if (PlayerController.armor > 0) {
         const abs = Math.min(PlayerController.armor, Math.ceil(dmg * 0.5));
         PlayerController.armor -= abs;
@@ -354,30 +371,34 @@ const NetworkManager = {
     }
   },
 
-  // Plynulá animace kloubů online kamaráda (chůze, skrčení, pád při smrti) v každém snímku
-  updateAnimation(dt) {
+  update(dt) {
+    // Plynulá animace kloubů vzdáleného hráče + zvýraznění při zásahu Sonarem
     if (this.remoteMesh && typeof animateCharacterMesh === 'function') {
       animateCharacterMesh(this.remoteMesh, dt, this.remoteMoving, this.remoteCrouch);
+      if (this.remoteSonarTimer > 0) {
+        this.remoteSonarTimer -= dt;
+        this.remoteMesh.scale.setScalar(1.08);
+      } else {
+        this.remoteMesh.scale.setScalar(1.0);
+      }
     }
-  },
 
-  // Odesílání vlastní pozice (30Hz), držené zbraně, času kola (1Hz od Hosta) a pozic botů (15Hz od Hosta)
-  update(dt) {
-    this.updateAnimation(dt);
     if (!this.conn || !this.conn.open) return;
 
     this.syncTimer -= dt;
     if (this.syncTimer <= 0) {
       this.syncTimer = 0.033;
       const cam = this.ctx.camera;
+      const isMoving = !!(PlayerController.keys.KeyW || PlayerController.keys.KeyS || PlayerController.keys.KeyA || PlayerController.keys.KeyD);
       this.send({
         type: 'state',
         nick: typeof ScoreboardManager !== 'undefined' ? ScoreboardManager.nickname : 'Hráč',
         kills: PlayerController.kills || 0,
         deaths: PlayerController.deaths || 0,
         money: PlayerController.money || 800,
-        wep: PlayerController.curWep?.id || 'usp',
         dead: PlayerController.isDead,
+        moving: isMoving,
+        wep: PlayerController.curWep?.id || 'usp',
         x: +cam.position.x.toFixed(2),
         y: +cam.position.y.toFixed(2),
         z: +cam.position.z.toFixed(2),
@@ -422,7 +443,6 @@ const NetworkManager = {
     }
   },
 
-  // === VEŘEJNÝ SERVER LIST (Firebase REST API + Lokální záloha) ===
   async publishHeartbeat() {
     if (!this.isHost || !this.myId) return;
     const entry = {
@@ -488,7 +508,6 @@ const NetworkManager = {
     if (this.peer) { this.peer.destroy(); this.peer = null; }
     this.isOnline = false;
     this.isHost = false;
-    this.myId = null;
   },
 
   updateNetStatus(text) {
