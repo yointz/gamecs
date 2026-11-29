@@ -37,7 +37,7 @@ function buildFirstPersonHands(type, team = 'CT') {
   }
 
   const oneHandedMelee = (type === 'knife' || type === 'crowbar' || type === 'linkedsword' || type === 'katana' || type === 'crucible' || type === 'gauntlet');
-  const grenades = (type === 'grenade' || type === 'flash' || type === 'smoke' || type === 'molotov' || type === 'shockwave' || type === 'sonar' || type === 'zerog');
+  const grenades = (type === 'grenade' || type === 'flash' || type === 'smoke' || type === 'molotov' || type === 'shockwave' || type === 'sonar' || type === 'zerog' || type === 'medkit' || type === 'claymore' || type === 'drone');
   const pistols = (type === 'usp' || type === 'glock' || type === 'p228' || type === 'deagle' || type === 'fiveseven' || type === 'sheriff');
 
   if (type === 'elites' || type === 'kunai') {
@@ -87,6 +87,7 @@ function buildWeaponMesh(type, withHands = false) {
   const oliveMat    = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.58 });
   const awpGreen    = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.52 });
   const redPaint    = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.5, roughness: 0.35 });
+  const whiteMat    = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
   const lensBlue    = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const glowCyan    = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
   const glowRed     = new THREE.MeshBasicMaterial({ color: 0xef4444 });
@@ -317,7 +318,7 @@ function buildWeaponMesh(type, withHands = false) {
       k.rotation.z = ox * 1.5;
     });
 
-  // === GRANÁTY & C4 ===
+  // === GRANÁTY, MEDKIT & C4 ===
   } else if (type === 'grenade') {
     addPart(new THREE.SphereGeometry(0.042, 14, 14), awpGreen, 0, -0.01, -0.05);
     addPart(new THREE.CylinderGeometry(0.015, 0.015, 0.025, 10), metalBlack, 0, 0.032, -0.05);
@@ -341,6 +342,10 @@ function buildWeaponMesh(type, withHands = false) {
   } else if (type === 'zerog') {
     addPart(new THREE.SphereGeometry(0.044, 14, 14), new THREE.MeshBasicMaterial({ color: 0xa855f7 }), 0, -0.01, -0.05);
     addPart(new THREE.TorusGeometry(0.052, 0.006, 8, 18), glowCyan, 0, -0.01, -0.05, 0.6);
+  } else if (type === 'medkit') {
+    addPart(new THREE.BoxGeometry(0.14, 0.10, 0.06), whiteMat, 0, -0.01, -0.08);
+    addPart(new THREE.BoxGeometry(0.055, 0.018, 0.065), redPaint, 0, -0.01, -0.08);
+    addPart(new THREE.BoxGeometry(0.018, 0.055, 0.065), redPaint, 0, -0.01, -0.08);
   } else if (type === 'c4') {
     if (typeof BombSystem !== 'undefined') {
       const c4 = BombSystem.createC4Model();
@@ -349,19 +354,23 @@ function buildWeaponMesh(type, withHands = false) {
       group.add(c4);
     }
 
-  // === 3D MODELY GADGETŮ (Claymore Mina & FPV Kamikaze Dron) ===
-  } else if (type === 'claymore_model') {
-    addPart(new THREE.BoxGeometry(0.34, 0.16, 0.08), oliveMat, 0, 0.12, 0);
-    addPart(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 8), metalBlack, -0.12, 0.05, 0.05, 0.35);
-    addPart(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 8), metalBlack, 0.12, 0.05, 0.05, 0.35);
-    addPart(new THREE.SphereGeometry(0.018, 8, 8), glowRed, 0, 0.18, 0.045);
-  } else if (type === 'drone_model') {
-    addPart(new THREE.BoxGeometry(0.24, 0.08, 0.30), metalDark, 0, 0, 0);
-    addPart(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), redPaint, 0, -0.04, 0, Math.PI / 2); // Hlavice
-    addPart(new THREE.SphereGeometry(0.025, 10, 10), glowCyan, 0, 0.01, -0.16); // FPV kamera
+  // === 3D MODELY GADGETŮ (Claymore Mina & FPV Kamikaze Dron — v ruce i na mapě) ===
+  } else if (type === 'claymore' || type === 'claymore_model') {
+    const scale = type === 'claymore' ? 0.55 : 1.0;
+    const zOff = type === 'claymore' ? -0.10 : 0;
+    addPart(new THREE.BoxGeometry(0.34 * scale, 0.16 * scale, 0.08 * scale), oliveMat, 0, 0.12 * scale, zOff);
+    addPart(new THREE.CylinderGeometry(0.012 * scale, 0.012 * scale, 0.14 * scale, 8), metalBlack, -0.12 * scale, 0.05 * scale, zOff + 0.05 * scale, 0.35);
+    addPart(new THREE.CylinderGeometry(0.012 * scale, 0.012 * scale, 0.14 * scale, 8), metalBlack, 0.12 * scale, 0.05 * scale, zOff + 0.05 * scale, 0.35);
+    addPart(new THREE.SphereGeometry(0.018 * scale, 8, 8), glowRed, 0, 0.18 * scale, zOff + 0.045 * scale);
+  } else if (type === 'drone' || type === 'drone_model') {
+    const scale = type === 'drone' ? 0.55 : 1.0;
+    const zOff = type === 'drone' ? -0.12 : 0;
+    addPart(new THREE.BoxGeometry(0.24 * scale, 0.08 * scale, 0.30 * scale), metalDark, 0, 0, zOff);
+    addPart(new THREE.CylinderGeometry(0.035 * scale, 0.035 * scale, 0.22 * scale, 10), redPaint, 0, -0.04 * scale, zOff, Math.PI / 2); // Hlavice
+    addPart(new THREE.SphereGeometry(0.025 * scale, 10, 10), glowCyan, 0, 0.01 * scale, zOff - 0.16 * scale); // FPV kamera
     [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]].forEach(([rx, rz]) => {
-      addPart(new THREE.BoxGeometry(0.18, 0.018, 0.025), metalChrome, rx * 0.6, 0.01, rz * 0.6, 0, rx * rz > 0 ? -0.78 : 0.78);
-      addPart(new THREE.CylinderGeometry(0.11, 0.11, 0.006, 14), new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.55 }), rx, 0.04, rz);
+      addPart(new THREE.BoxGeometry(0.18 * scale, 0.018 * scale, 0.025 * scale), metalChrome, rx * 0.6 * scale, 0.01 * scale, zOff + rz * 0.6 * scale, 0, rx * rz > 0 ? -0.78 : 0.78);
+      addPart(new THREE.CylinderGeometry(0.11 * scale, 0.11 * scale, 0.006 * scale, 14), new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.55 }), rx * scale, 0.04 * scale, zOff + rz * scale);
     });
   }
 

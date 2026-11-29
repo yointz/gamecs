@@ -22,10 +22,37 @@ const GrenadeSystem = {
   spawnProjectile(scene, activeGrenades, projType, pos, vel, ownerTeam = 'CT', isLocal = true) {
     let mesh;
     if (projType === 'rpg') {
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.36, 10), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
-      mesh.rotation.x = Math.PI / 2;
+      const grp = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.44, 12),
+        new THREE.MeshStandardMaterial({ color: 0x3f6212, metalness: 0.5, roughness: 0.4 })
+      );
+      body.rotation.x = Math.PI / 2;
+      const head = new THREE.Mesh(
+        new THREE.ConeGeometry(0.075, 0.22, 12),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7 })
+      );
+      head.rotation.x = -Math.PI / 2;
+      head.position.z = -0.32;
+      const flame = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xf97316 })
+      );
+      flame.position.z = 0.26;
+      grp.add(body, head, flame);
+      mesh = grp;
     } else if (projType === 'bfg') {
-      mesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 14), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+      );
+      const aura = new THREE.Mesh(
+        new THREE.SphereGeometry(0.58, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.45, wireframe: true })
+      );
+      grp.add(core, aura);
+      mesh = grp;
     } else if (projType === 'bolt') {
       mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.45, 8), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
       mesh.rotation.x = Math.PI / 2;
@@ -37,12 +64,14 @@ const GrenadeSystem = {
     }
 
     mesh.position.copy(pos);
+    mesh.lookAt(pos.clone().add(vel));
     mesh.userData = {
       type: projType,
       isProjectile: true,
       vel: vel.clone(),
       timer: projType === 'bfg' ? 4.5 : 3.5,
-      zapTimer: 0.18,
+      zapTimer: 0.16,
+      trailTimer: 0.03,
       ownerTeam,
       isLocal
     };
@@ -63,19 +92,36 @@ const GrenadeSystem = {
 
       // === SPECIÁLNÍ PŘÍMÉ PROJEKTILY (RPG, BFG, Crossbow šíp, Jett Kunai) ===
       if (g.userData.isProjectile) {
-        if (gType === 'bolt' || gType === 'kunai') g.userData.vel.y -= 4.5 * dt; // Mírný pokles šípu/dýky
+        if (gType === 'bolt' || gType === 'kunai') g.userData.vel.y -= 4.5 * dt;
         const nextPos = g.position.clone().addScaledVector(g.userData.vel, dt);
         const floorY = getFloorHeight(nextPos.x, nextPos.z, nextPos.y);
 
-        // BFG 9000 během letu šlehá zelené blesky po všech nepřátelích v dosahu 11 metrů
+        // Kouřová stopa za letící raketou RPG-7
+        if (gType === 'rpg') {
+          g.userData.trailTimer -= dt;
+          if (g.userData.trailTimer <= 0) {
+            g.userData.trailTimer = 0.035;
+            const puff = new THREE.Mesh(
+              new THREE.SphereGeometry(0.16, 8, 8),
+              new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55 })
+            );
+            puff.position.copy(g.position);
+            scene.add(puff);
+            setTimeout(() => scene.remove(puff), 260);
+          }
+        }
+
+        // BFG 9000 během letu rotuje a šlehá zelené blesky po všech nepřátelích v dosahu 12 metrů
         if (gType === 'bfg') {
+          g.rotation.z += dt * 8.0;
+          g.rotation.y += dt * 5.0;
           g.userData.zapTimer -= dt;
           if (g.userData.zapTimer <= 0) {
-            g.userData.zapTimer = 0.22;
+            g.userData.zapTimer = 0.20;
             enemies.forEach(en => {
-              if (en.userData.hp > 0 && en.userData.team !== ownerTeam && en.position.distanceTo(g.position) < 11.0) {
-                PlayerController.spawnTracer(g.position, en.position, 0x22c55e);
-                en.userData.hp -= 38;
+              if (en.userData.hp > 0 && en.userData.team !== ownerTeam && en.position.distanceTo(g.position) < 12.0) {
+                PlayerController.spawnTracer(g.position, en.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 0x22c55e);
+                en.userData.hp -= 42;
                 if (en.userData.hp <= 0) {
                   HudEngine.addKillFeed(isLocal ? myNick : ownerTeam, ownerTeam, 'BFG 9000', en.userData.name || 'Bot', en.userData.team, false);
                   BombSystem.onEnemyKilled(scene, en);
@@ -88,24 +134,32 @@ const GrenadeSystem = {
           }
         }
 
-        // Kontrola přímého zásahu nepřítele nebo překážky
+        // Kontrola přímého zásahu nepřítele nebo překážky/země
         let hitTarget = null;
         for (const en of enemies) {
-          if (en.userData.hp > 0 && en.userData.team !== ownerTeam && en.position.distanceTo(nextPos) < 1.15) {
+          if (en.userData.hp > 0 && en.userData.team !== ownerTeam && en.position.distanceTo(nextPos) < 1.25) {
             hitTarget = en;
             break;
           }
         }
 
-        const hitWall = nextPos.y <= floorY || checkCollision(new THREE.Vector3(nextPos.x, nextPos.y + 0.8, nextPos.z));
+        const hitWall = nextPos.y <= floorY + 0.1 || checkCollision(new THREE.Vector3(nextPos.x, nextPos.y + 0.8, nextPos.z));
         g.position.copy(nextPos);
         g.userData.timer -= dt;
 
         if (hitTarget || hitWall || g.userData.timer <= 0) {
           if (gType === 'rpg' && typeof GadgetSystem !== 'undefined') {
-            GadgetSystem.createExplosion(scene, g.position, 220, 7.0, 'RPG-7', ownerTeam, enemies, camera, isLocal);
+            GadgetSystem.createExplosion(scene, g.position, 220, 7.5, 'RPG-7', ownerTeam, enemies, camera, isLocal);
           } else if (gType === 'bfg' && typeof GadgetSystem !== 'undefined') {
-            GadgetSystem.createExplosion(scene, g.position, 320, 11.0, 'BFG 9000', ownerTeam, enemies, camera, isLocal);
+            // Zelená tlaková vlna BFG 9000
+            const bfgWave = new THREE.Mesh(
+              new THREE.SphereGeometry(8.5, 18, 18),
+              new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.65 })
+            );
+            bfgWave.position.copy(g.position);
+            scene.add(bfgWave);
+            setTimeout(() => scene.remove(bfgWave), 280);
+            GadgetSystem.createExplosion(scene, g.position, 320, 11.5, 'BFG 9000', ownerTeam, enemies, camera, isLocal);
           } else if (hitTarget && (gType === 'bolt' || gType === 'kunai')) {
             const dmg = gType === 'bolt' ? 115 : 65;
             const wName = gType === 'bolt' ? 'HL Crossbow' : 'Jett Kunai';
@@ -135,7 +189,6 @@ const GrenadeSystem = {
         g.userData.vel.y *= -0.45;
         g.userData.vel.x *= 0.7;
         g.userData.vel.z *= 0.7;
-        // Molotov vybuchne okamžitě při dopadu na zem
         if (gType === 'molotov') g.userData.timer = 0;
       }
       if (checkCollision(new THREE.Vector3(nextPos.x, nextPos.y + 1.5, nextPos.z))) {
@@ -227,7 +280,6 @@ const GrenadeSystem = {
           scene.add(wave);
           setTimeout(() => scene.remove(wave), 200);
 
-          // Vymrští hráče i nepřátele vysoko do vzduchu
           if (!PlayerController.isDead && camera.position.distanceTo(g.position) < 7.5) {
             PlayerController.velY = 14.5;
             PlayerController.canJump = false;
@@ -253,7 +305,7 @@ const GrenadeSystem = {
       }
     }
 
-    // 2. Aktualizace ohnivých zón z Molotovu (zraňuje každého v ohni každých 0.4s)
+    // 2. Aktualizace ohnivých zón z Molotovu
     for (let i = this.activeFires.length - 1; i >= 0; i--) {
       const f = this.activeFires[i];
       f.timer -= dt;

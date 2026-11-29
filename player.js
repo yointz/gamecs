@@ -52,7 +52,7 @@ const PlayerController = {
   init(ctx) {
     this.ctx = ctx;
     const w = this.weapons;
-    const nadeList = [w.grenade, w.flash, w.smoke, w.molotov, w.shockwave, w.sonar, w.zerog];
+    const nadeList = [w.grenade, w.flash, w.smoke, w.molotov, w.shockwave, w.sonar, w.zerog, w.medkit, w.claymore, w.drone];
     this.inventory = [null, w.usp, w.knife, nadeList, w.c4];
     this.curWep = w.usp;
     this.activeSlot = 1;
@@ -152,12 +152,13 @@ const PlayerController = {
   },
 
   setZoom(state) {
-    const canZoom = this.curWep.hasZoom || this.curWep.id === 'awp';
+    const canZoom = this.curWep.hasZoom || this.curWep.id === 'awp' || !!this.curWep.zoomFov;
     this.isZoomed = state && canZoom && !this.isReloading;
-    this.ctx.camera.fov = this.isZoomed ? 22 : 75;
+    this.ctx.camera.fov = this.isZoomed ? (this.curWep.zoomFov || 22) : 75;
     this.ctx.camera.updateProjectionMatrix();
     document.getElementById('scope').style.display = this.isZoomed ? 'block' : 'none';
-    this.ctx.gunGroup.visible = !this.isZoomed;
+    const droneOn = typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive;
+    this.ctx.gunGroup.visible = !this.isZoomed && !droneOn && !this.isDead;
   },
 
   toggleBuyMenu(forceState) { ShopSystem.toggleMenu(forceState); },
@@ -184,19 +185,64 @@ const PlayerController = {
     this.ctx.activeGrenades.push(gMesh);
   },
 
-  throwGrenade(gType) {
+  useSlot3Item(itemId) {
     if (this.curWep.ammo <= 0) return;
+
+    // 1. Medkit (+25 HP) použitý levým tlačítkem myši
+    if (itemId === 'medkit') {
+      if (this.hp >= 100) {
+        if (typeof MenuManager !== 'undefined') MenuManager.showToast('Máš plné HP (100)!', '#facc15');
+        return;
+      }
+      this.curWep.ammo--;
+      this.hp = Math.min(100, this.hp + 25);
+      AudioEngine.playBuy();
+      this.updateHud();
+      if (typeof MenuManager !== 'undefined') MenuManager.showToast('Medkit použit: +25 HP', '#10b981');
+      this.equipBestAvailable();
+      return;
+    }
+
+    // 2. Claymore Laser Mina položená levým tlačítkem myši
+    if (itemId === 'claymore') {
+      if (typeof GadgetSystem !== 'undefined') {
+        this.curWep.ammo--;
+        GadgetSystem.claymoreCount = 1;
+        GadgetSystem.placeClaymore(this.ctx.scene, this.ctx.camera, this.ctx.obstacles);
+        this.updateHud();
+        if (this.curWep.ammo <= 0) {
+          const nextNade = this.inventory.at(3).find(g => g.ammo > 0);
+          if (nextNade) this.equipSlot(3);
+          else this.equipBestAvailable();
+        }
+      }
+      return;
+    }
+
+    // 3. FPV Kamikaze Dron vypuštěný levým tlačítkem myši
+    if (itemId === 'drone') {
+      if (typeof GadgetSystem !== 'undefined' && !GadgetSystem.droneActive) {
+        this.curWep.ammo--;
+        GadgetSystem.hasDrone = true;
+        GadgetSystem.deployDrone(this.ctx.scene, this.ctx.camera);
+        this.updateHud();
+        this.equipBestAvailable();
+      }
+      return;
+    }
+
+    // 4. Standardní a speciální granáty
     this.curWep.ammo--;
     this.updateHud();
 
     const pos = this.ctx.camera.position;
     const vel = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion).multiplyScalar(22).add(new THREE.Vector3(0, 4.5, 0));
     const team = this.ctx.getPlayerTeam();
-    this.spawnNetworkGrenade(gType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
+    this.spawnNetworkGrenade(itemId, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
 
     if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
       NetworkManager.send({
-        type: 'grenade_throw', gType, ownerTeam: team,
+        type: 'grenade_throw', gType: itemId, ownerTeam: team,
         x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
         vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
       });
@@ -245,6 +291,7 @@ const PlayerController = {
 
   // Pravé tlačítko myši: Zoom | Linked Sword Lunge | Cyber Katana Dash | Tempora X-1 Time Recall | Jett Kunai Burst
   handleSecondaryAction() {
+    if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) return;
     const id = this.curWep.id;
     if (id === 'tempora' && typeof GadgetSystem !== 'undefined') {
       GadgetSystem.triggerTimeRecall();
@@ -285,9 +332,10 @@ const PlayerController = {
 
     if (this.isReloading || this.shootCooldown > 0 || this.curWep.id === 'c4') return;
 
+    // Granáty a aktivní gadgety ve Slotu 3 (klávesa [4]) se aktivují levým tlačítkem myši
     if (this.curWep.slot === 3) {
       this.shootCooldown = this.curWep.rate;
-      this.throwGrenade(this.curWep.id);
+      this.useSlot3Item(this.curWep.id);
       return;
     }
 
@@ -328,17 +376,17 @@ const PlayerController = {
     if (this.isZoomed) setTimeout(() => this.setZoom(false), 60);
 
     // === PROJEKTILOVÉ ZBRANĚ (RPG-7, BFG 9000, Half-Life Crossbow) ===
-    if (this.curWep.isProjectile) {
-      const pType = this.curWep.id === 'rpg7' ? 'rpg' : (this.curWep.id === 'bfg9000' ? 'bfg' : 'bolt');
-      const spd = pType === 'bfg' ? 14 : (pType === 'rpg' ? 28 : 55);
-      const pos = this.ctx.camera.position;
+    const spType = this.curWep.special;
+    if (spType === 'rpg' || spType === 'bfg' || spType === 'bolt') {
+      const spd = spType === 'bfg' ? 14 : (spType === 'rpg' ? 28 : 55);
+      const pos = this.ctx.camera.position.clone().add(new THREE.Vector3(0, -0.05, 0));
       const vel = new THREE.Vector3(0, 0, -1).applyQuaternion(this.ctx.camera.quaternion).multiplyScalar(spd);
       const team = this.ctx.getPlayerTeam();
-      this.spawnNetworkGrenade(pType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
+      this.spawnNetworkGrenade(spType, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, team, true);
 
       if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
         NetworkManager.send({
-          type: 'grenade_throw', gType: pType, ownerTeam: team,
+          type: 'grenade_throw', gType: spType, ownerTeam: team,
           x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
           vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2)
         });
@@ -364,7 +412,7 @@ const PlayerController = {
       const ry = ((Math.random() - 0.5) * sp * 2) + sprayClimb;
 
       this.ray.near = 0.1;
-      this.ray.far = isMelee ? (this.curWep.meleeRange || 3.5) : 150;
+      this.ray.far = isMelee ? (this.curWep.range || 3.5) : 150;
       this.ray.setFromCamera(new THREE.Vector2(rx, ry), this.ctx.camera);
 
       const endPoint = BallisticsEngine.processShot({
@@ -376,7 +424,6 @@ const PlayerController = {
         onEnemyHit: (hitEnemy, isHead, dmg) => {
           if (isHead) AudioEngine.playHeadshot();
 
-          // Tempora X-1 zpomalí zasaženého nepřítele o 60 % na 1.5s
           if (this.curWep.id === 'tempora') {
             hitEnemy.userData.slowTimer = 1.5;
           }
@@ -547,10 +594,18 @@ const PlayerController = {
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.dashCooldown > 0) this.dashCooldown -= dt;
 
-    // Animace rotace hlavní Minigunu a gyroskopického prstence Tempora X-1
-    const gunChild = this.ctx.gunGroup?.children?.[0];
-    if (gunChild?.userData?.chronoRing) {
-      gunChild.userData.chronoRing.rotation.z += dt * (this.isFiring ? 14 : 3);
+    // Vyhledání rotačních hlavní Minigunu a gyroskopického prstence Tempora X-1 v celém gunGroup
+    let minigunCluster = null;
+    let chronoRing = null;
+    if (this.ctx.gunGroup) {
+      this.ctx.gunGroup.traverse(obj => {
+        if (obj.userData?.minigunBarrels) minigunCluster = obj.userData.minigunBarrels;
+        if (obj.userData?.chronoRing) chronoRing = obj.userData.chronoRing;
+      });
+    }
+
+    if (chronoRing) {
+      chronoRing.rotation.z += dt * (this.isFiring ? 14 : 3);
     }
     if (this.curWep.id === 'minigun') {
       if (this.isFiring && this.isControlActive()) {
@@ -558,13 +613,16 @@ const PlayerController = {
       } else {
         this.minigunSpin = Math.max(0, this.minigunSpin - dt * 0.8);
       }
-      if (gunChild?.userData?.minigunBarrels) {
-        gunChild.userData.minigunBarrels.rotation.z += dt * this.minigunSpin * 35;
+      if (minigunCluster) {
+        minigunCluster.rotation.z += dt * this.minigunSpin * 42;
       }
     }
 
-    // Pokud hráč právě řídí FPV Dron, tělo hráče stojí na místě a nechodí
-    if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) return;
+    // Pokud hráč právě řídí FPV Dron, tělo hráče stojí na místě a ruce zůstávají skryté
+    if (typeof GadgetSystem !== 'undefined' && GadgetSystem.droneActive) {
+      if (this.ctx.gunGroup) this.ctx.gunGroup.visible = false;
+      return;
+    }
 
     if (this.sprayResetTimer > 0) {
       this.sprayResetTimer -= dt;
@@ -604,7 +662,6 @@ const PlayerController = {
       this.eyeHeight += (targetEye - this.eyeHeight) * 14 * dt;
       cam.position.y += (this.eyeHeight - prevEye);
 
-      // Speed Boots (+15 % rychlost) a zpomalení od Tempora X-1
       const bootMult = (typeof GadgetSystem !== 'undefined' && GadgetSystem.hasSpeedBoots) ? 1.15 : 1.0;
       const slowMult = (this.slowTimer > 0) ? 0.4 : 1.0;
       if (this.slowTimer > 0) this.slowTimer -= dt;
@@ -632,7 +689,6 @@ const PlayerController = {
       const nextZ = cam.position.clone().add(new THREE.Vector3(0, 0, move.z));
       if (!PhysicsEngine.checkCollision(obs, nextZ, this.eyeHeight)) cam.position.z = nextZ.z;
 
-      // Gravity Coil (0.5x gravitace) a Zero-G sféra
       const inZeroG = typeof GadgetSystem !== 'undefined' && GadgetSystem.isInsideZeroG(cam.position);
       const gravMult = inZeroG ? -0.15 : ((typeof GadgetSystem !== 'undefined' && GadgetSystem.hasGravityCoil) ? 0.5 : 1.0);
 
@@ -723,9 +779,6 @@ const PlayerController = {
       if (e.code === 'Digit5') this.equipSlot(4);
       if (e.code === 'KeyQ') this.equipPreviousWeapon();
       if (e.code === 'KeyN' && typeof GadgetSystem !== 'undefined') GadgetSystem.toggleNightVision();
-      if (e.code === 'KeyH' && typeof GadgetSystem !== 'undefined') GadgetSystem.useMedkit();
-      if (e.code === 'KeyV' && typeof GadgetSystem !== 'undefined') GadgetSystem.placeClaymore(this.ctx.scene, this.ctx.camera, this.ctx.obstacles);
-      if (e.code === 'KeyF' && typeof GadgetSystem !== 'undefined') GadgetSystem.deployDrone(this.ctx.scene, this.ctx.camera);
       if (this.isDead) {
         if (e.code === 'Space') this.cycleSpectator(false);
         return;
@@ -766,4 +819,4 @@ const PlayerController = {
 };
 
 window.buyWeapon = (key) => ShopSystem.buyWeapon(key);
-window.buyKevlar = () => ShopSystem.buyKevlar();
+window.buyKevlar = () => ShopSystem.buyKevlar(true);

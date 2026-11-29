@@ -76,10 +76,20 @@ const GadgetSystem = {
       droneHud = document.createElement('div');
       droneHud.id = 'droneHudOverlay';
       droneHud.style.cssText = 'display:none; position:fixed; inset:0; border:3px solid #38bdf8; box-shadow:inset 0 0 50px rgba(14,165,233,0.35); pointer-events:none; z-index:11; color:#38bdf8; font-weight:bold;';
-      droneHud.innerHTML = `<div style="position:fixed; top:70px; left:50%; transform:translateX(-50%); background:rgba(10,15,25,0.88); padding:6px 16px; border:1px solid #38bdf8; border-radius:6px; font-size:14px;">🛸 FPV DRON AKTIVNÍ | [WASD] Let | [SPACE] Nahoru | [SHIFT] Dolů | [LEVÝ KLIK] Odpálit!</div>`;
+      droneHud.innerHTML = `
+        <div style="position:fixed; top:70px; left:50%; transform:translateX(-50%); background:rgba(10,15,25,0.88); padding:6px 16px; border:1px solid #38bdf8; border-radius:6px; font-size:14px;">🛸 FPV DRON AKTIVNÍ | [WASD] Let | [SPACE] Nahoru | [SHIFT] Dolů | [LEVÝ KLIK] Odpálit!</div>
+        <div style="position:fixed; top:50%; left:50%; width:36px; height:36px; transform:translate(-50%,-50%); border:2px solid #38bdf8; border-radius:50%; box-shadow:0 0 10px #38bdf8;"></div>
+      `;
       document.body.appendChild(droneHud);
     }
     droneHud.style.display = this.droneActive ? 'block' : 'none';
+
+    // Skrytí klasického křížku a hráčových rukou při řízení dronu
+    const ch = document.getElementById('crosshair');
+    if (ch) ch.style.display = this.droneActive ? 'none' : 'block';
+    if (PlayerController.ctx?.gunGroup) {
+      PlayerController.ctx.gunGroup.visible = !this.droneActive && !PlayerController.isZoomed && !PlayerController.isDead;
+    }
   },
 
   // 1. NIGHT VISION [N]
@@ -90,7 +100,7 @@ const GadgetSystem = {
     this.updateOverlays();
   },
 
-  // 2. MEDKIT [H] (+25 HP, max 1x za kolo)
+  // 2. MEDKIT (+25 HP, max 1x za kolo)
   useMedkit() {
     if (!this.hasMedkit || PlayerController.isDead) return;
     if (PlayerController.hp >= 100) {
@@ -123,7 +133,7 @@ const GadgetSystem = {
     if (typeof MenuManager !== 'undefined') MenuManager.showToast('⏳ TIME RECALL! Návrat o 3 sekundy zpět', '#facc15');
   },
 
-  // 4. CLAYMORE LASER MINA [V]
+  // 4. CLAYMORE LASER MINA (Položení před hráče)
   placeClaymore(scene, camera, obstacles) {
     if (this.claymoreCount <= 0 || PlayerController.isDead || this.droneActive) return;
     const dir = new THREE.Vector3(-Math.sin(camera.rotation.y), 0, -Math.cos(camera.rotation.y));
@@ -139,7 +149,7 @@ const GadgetSystem = {
     if (typeof NetworkManager !== 'undefined' && NetworkManager.conn?.open) {
       NetworkManager.send({ type: 'claymore_place', x: +px.toFixed(2), y: +py.toFixed(2), z: +pz.toFixed(2), ry: +camera.rotation.y.toFixed(3), team });
     }
-    if (typeof MenuManager !== 'undefined') MenuManager.showToast(`Claymore mina položena! (Zbývá: ${this.claymoreCount})`, '#f59e0b');
+    if (typeof MenuManager !== 'undefined') MenuManager.showToast('Claymore laser mina položena!', '#f59e0b');
   },
 
   spawnClaymoreMesh(scene, x, y, z, ry, ownerTeam, isLocal) {
@@ -169,7 +179,7 @@ const GadgetSystem = {
     this.createExplosion(scene, m.pos, 220, 6.5, 'Claymore Mina', m.ownerTeam, enemies, camera, m.isLocal);
   },
 
-  // 5. FPV KAMIKAZE DRON [F]
+  // 5. FPV KAMIKAZE DRON (Vypuštění bez hráčových rukou v záběru)
   deployDrone(scene, camera) {
     if (!this.hasDrone || this.droneActive || PlayerController.isDead) return;
     this.hasDrone = false;
@@ -180,13 +190,14 @@ const GadgetSystem = {
     this.droneYaw = camera.rotation.y;
     this.dronePitch = 0;
 
-    if (PlayerController.ctx?.gunGroup) PlayerController.ctx.gunGroup.visible = false;
     PlayerController.setZoom(false);
+    if (PlayerController.ctx?.gunGroup) PlayerController.ctx.gunGroup.visible = false;
 
     const dir = new THREE.Vector3(-Math.sin(camera.rotation.y), 0, -Math.cos(camera.rotation.y));
     this.droneMesh = typeof buildWeaponMesh === 'function' ? buildWeaponMesh('drone_model', false) : new THREE.Group();
     this.droneMesh.position.set(camera.position.x + dir.x * 1.2, camera.position.y, camera.position.z + dir.z * 1.2);
     this.droneMesh.rotation.y = this.droneYaw;
+    this.droneMesh.visible = false; // Lokální kamera je uvnitř dronu, aby neclonil objektivu (v multiplayeru ho vidí protihráč)
     scene.add(this.droneMesh);
 
     AudioEngine.playBeep(1300);
@@ -213,22 +224,21 @@ const GadgetSystem = {
     if (this.droneActive && restoreCam && PlayerController.ctx?.camera) {
       PlayerController.ctx.camera.position.copy(this.savedCamPos);
       PlayerController.ctx.camera.rotation.copy(this.savedCamRot);
-      if (PlayerController.ctx.gunGroup && !PlayerController.isDead) PlayerController.ctx.gunGroup.visible = true;
     }
     this.droneActive = false;
     this.updateOverlays();
   },
 
-  // Společná exploze (pro Claymore = 220 dmg, FPV Dron = 175 dmg, RPG = 220 dmg)
+  // Společná exploze (pro Claymore = 220 dmg, FPV Dron = 175 dmg, RPG = 220 dmg, BFG = 320 dmg)
   createExplosion(scene, pos, maxDmg, radius, weaponName, attackerTeam, enemies, camera, awardKills = false) {
     AudioEngine.playShoot(50);
     const boom = new THREE.Mesh(
       new THREE.SphereGeometry(radius * 0.65, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.8 })
+      new THREE.MeshBasicMaterial({ color: weaponName === 'BFG 9000' ? 0x22c55e : 0xf97316, transparent: true, opacity: 0.8 })
     );
     boom.position.copy(pos);
     scene.add(boom);
-    setTimeout(() => scene.remove(boom), 220);
+    setTimeout(() => scene.remove(boom), 240);
 
     // Zranění botů
     for (let i = enemies.length - 1; i >= 0; i--) {
@@ -284,7 +294,6 @@ const GadgetSystem = {
     scene.add(ring);
     this.sonarRings.push({ mesh: ring, timer: 2.0 });
 
-    // Označení všech nepřátel v okruhu 16 m (odhalí je přes zeď)
     enemies.forEach(en => {
       if (en.userData.hp > 0 && en.position.distanceTo(pos) <= 16.0) {
         en.userData.sonarMarkedTimer = 2.5;
@@ -317,7 +326,7 @@ const GadgetSystem = {
     const { scene, camera, obstacles, enemies, checkCollision } = ctx;
     if (this.recallCooldown > 0) this.recallCooldown -= dt;
 
-    // 1. Záznam historie pozic pro Tempora X-1 (každých 0.25s, uchováváme 12 kroků = 3 sekundy)
+    // 1. Záznam historie pozic pro Tempora X-1
     if (!PlayerController.isDead && !this.droneActive) {
       this.historyTimer -= dt;
       if (this.historyTimer <= 0) {
@@ -329,6 +338,7 @@ const GadgetSystem = {
 
     // 2. Řízení letu FPV Dronu (WASD + Space nahoru + Shift dolů)
     if (this.droneActive && this.droneMesh) {
+      if (PlayerController.ctx?.gunGroup) PlayerController.ctx.gunGroup.visible = false;
       this.droneTimer -= dt;
       if (this.droneTimer <= 0) {
         this.detonateDrone(scene, enemies, camera);
@@ -368,7 +378,7 @@ const GadgetSystem = {
       }
     }
 
-    // 3. Kontrola laserových min Claymore (detonace při přiblížení nepřítele)
+    // 3. Kontrola laserových min Claymore
     for (let i = this.mines.length - 1; i >= 0; i--) {
       const m = this.mines[i];
       let triggered = false;
@@ -391,7 +401,7 @@ const GadgetSystem = {
       }
     }
 
-    // 4. Zero-G zóny (nadnášení hráčů a botů uvnitř sféry)
+    // 4. Zero-G zóny
     for (let i = this.zeroGZones.length - 1; i >= 0; i--) {
       const z = this.zeroGZones[i];
       z.timer -= dt;
@@ -407,7 +417,7 @@ const GadgetSystem = {
       }
     }
 
-    // 5. Odpočet Sonar kruhů a zvýraznění označených nepřátel
+    // 5. Sonar kruhy a zvýraznění označených nepřátel
     for (let i = this.sonarRings.length - 1; i >= 0; i--) {
       const s = this.sonarRings[i];
       s.timer -= dt;

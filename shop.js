@@ -50,7 +50,7 @@ const WEAPON_DB = {
   crucible:   { id: 'crucible',   slot: 2, team: 'BOTH', name: 'Crucible Blade',   dmg: 500, range: 4.8, mag: 1, ammo: 1, freq: 120, flashZ: 0, auto: false, rate: 0.55, penetration: 0, spread: 0, special: 'crucible' },
   kunai:      { id: 'kunai',      slot: 2, team: 'BOTH', name: 'Jett Kunai (5x)',  dmg: 65,  range: 80,  mag: 5, ammo: 5, freq: 620, flashZ: 0, auto: false, rate: 0.22, penetration: 0, spread: 0, special: 'kunai' },
 
-  // === SLOT 3: GRANÁTY (Klávesa [4]) ===
+  // === SLOT 3: GRANÁTY & AKTIVNÍ GADGETY (Klávesa [4] — aktivace levým tlačítkem myši) ===
   grenade:    { id: 'grenade',    slot: 3, team: 'BOTH', name: 'HE Granát',        dmg: 140, mag: 1, ammo: 0, freq: 180, flashZ: 0, auto: false, rate: 0.80 },
   flash:      { id: 'flash',      slot: 3, team: 'BOTH', name: 'Flashbang',        dmg: 0,   mag: 2, ammo: 0, freq: 260, flashZ: 0, auto: false, rate: 0.80 },
   smoke:      { id: 'smoke',      slot: 3, team: 'BOTH', name: 'Smoke Granát',     dmg: 0,   mag: 1, ammo: 0, freq: 200, flashZ: 0, auto: false, rate: 0.80 },
@@ -58,6 +58,9 @@ const WEAPON_DB = {
   shockwave:  { id: 'shockwave',  slot: 3, team: 'BOTH', name: 'Shockwave Granát', dmg: 0,   mag: 1, ammo: 0, freq: 320, flashZ: 0, auto: false, rate: 0.80 },
   sonar:      { id: 'sonar',      slot: 3, team: 'BOTH', name: 'Sonar Echo-Ping',  dmg: 0,   mag: 1, ammo: 0, freq: 440, flashZ: 0, auto: false, rate: 0.80 },
   zerog:      { id: 'zerog',      slot: 3, team: 'BOTH', name: 'Zero-G Granát',    dmg: 0,   mag: 1, ammo: 0, freq: 280, flashZ: 0, auto: false, rate: 0.80 },
+  medkit:     { id: 'medkit',     slot: 3, team: 'BOTH', name: 'Medkit (+25 HP)', dmg: 0,   mag: 1, ammo: 0, freq: 900, flashZ: 0, auto: false, rate: 0.50 },
+  claymore:   { id: 'claymore',   slot: 3, team: 'BOTH', name: 'Claymore Mina',    dmg: 220, mag: 2, ammo: 0, freq: 850, flashZ: 0, auto: false, rate: 0.50 },
+  drone:      { id: 'drone',      slot: 3, team: 'BOTH', name: 'FPV Kamikaze Dron',dmg: 175, mag: 1, ammo: 0, freq: 1100,flashZ: 0, auto: false, rate: 0.50 },
 
   // === SLOT 4: C4 TRHAVINA (Klávesa [5]) ===
   c4:         { id: 'c4',         slot: 4, team: 'T',    name: 'C4 Trhavina',      dmg: 0,   mag: 1, ammo: 1, freq: 0,   flashZ: 0, auto: false, rate: 0.50 }
@@ -77,8 +80,9 @@ const WEAPON_PRICES = {
   m249: 5750, autosniper: 5000, minigun: 6200, rpg7: 6500, bfg9000: 8500,
   // Melee & Vrhací
   crowbar: 600, gauntlet: 1200, linkedsword: 1500, katana: 2200, crucible: 3200, kunai: 2600,
-  // Granáty
-  flash: 200, grenade: 300, smoke: 300, molotov: 500, shockwave: 450, sonar: 600, zerog: 700
+  // Granáty & Aktivní gadgety ve Slotu 4
+  flash: 200, grenade: 300, smoke: 300, molotov: 500, shockwave: 450, sonar: 600, zerog: 700,
+  medkit: 500, claymore: 900, drone: 1800
 };
 
 const ShopSystem = {
@@ -123,13 +127,24 @@ const ShopSystem = {
       return;
     }
 
+    // Medkit lze koupit pouze 1x za kolo
+    if (key === 'medkit') {
+      const g = typeof GadgetSystem !== 'undefined' ? GadgetSystem : null;
+      if (g && g.medkitBoughtThisRound) {
+        this.notify('Medkit lze koupit jen 1× za kolo!', '#ef4444');
+        AudioEngine.playBeep(220);
+        return;
+      }
+      if (g) g.medkitBoughtThisRound = true;
+    }
+
     if (w.slot === 3) {
       if (w.ammo >= w.mag) return;
       p.money -= price;
       w.ammo++;
       AudioEngine.playBuy();
       p.updateHud();
-      this.notify(`Zakoupeno: ${w.name}`, '#10b981');
+      this.notify(`Zakoupeno: ${w.name} (Vyber klávesou [4] a použij myší)`, '#10b981');
       if (closeAfter) this.toggleMenu(false);
     } else {
       p.money -= price;
@@ -167,18 +182,6 @@ const ShopSystem = {
       p.money -= 1250;
       if (g) g.hasNightVision = true;
       this.notify('Night Vision zakoupeno! Zapni klávesou [N]', '#10b981');
-    } else if (eqId === 'medkit') {
-      if (p.money < 500 || (g && g.medkitBoughtThisRound)) {
-        this.notify('Medkit lze koupit jen 1× za kolo!', '#ef4444');
-        AudioEngine.playBeep(220);
-        return;
-      }
-      p.money -= 500;
-      if (g) {
-        g.medkitBoughtThisRound = true;
-        g.hasMedkit = true;
-      }
-      this.notify('Medkit připraven! Použij klávesou [H] (+25 HP)', '#10b981');
     } else if (eqId === 'speedboots') {
       if (p.money < 1400 || (g && g.hasSpeedBoots)) return;
       p.money -= 1400;
@@ -189,16 +192,6 @@ const ShopSystem = {
       p.money -= 1600;
       if (g) g.hasGravityCoil = true;
       this.notify('Gravity Coil aktivní (Poloviční gravitace)!', '#a855f7');
-    } else if (eqId === 'claymore') {
-      if (p.money < 900 || (g && g.claymoreCount >= 2)) return;
-      p.money -= 900;
-      if (g) g.claymoreCount++;
-      this.notify('Claymore mina připravena! Polož klávesou [V]', '#f59e0b');
-    } else if (eqId === 'drone') {
-      if (p.money < 1800 || (g && g.hasDrone)) return;
-      p.money -= 1800;
-      if (g) g.hasDrone = true;
-      this.notify('FPV Kamikaze Dron připraven! Vypusť klávesou [F]', '#38bdf8');
     } else {
       return;
     }
@@ -209,7 +202,6 @@ const ShopSystem = {
   },
 
   handleKey(code) {
-    // Převod horních čísel (Digit0-9) i Numpadu (Numpad0-9) na číslo 0..9
     let digit = null;
     if (code.startsWith('Digit')) digit = parseInt(code.replace('Digit', ''), 10);
     else if (code.startsWith('Numpad') && code.length === 7) digit = parseInt(code.replace('Numpad', ''), 10);
@@ -225,7 +217,6 @@ const ShopSystem = {
       return;
     }
 
-    // Hlavní rozcestník [1] až [8]
     if (this.subMenu === 'main') {
       if (digit >= 1 && digit <= 5) this.openSub(String(digit));
       else if (digit === 6) { this.buyAmmo(0); this.toggleMenu(false); }
@@ -234,14 +225,12 @@ const ShopSystem = {
       return;
     }
 
-    // V kategorii [8] Equipment lze přepnout podsekce klávesami A, S, D
     if (this.subMenu === '8') {
       if (code === 'KeyA') { this.openSub('8A'); return; }
       if (code === 'KeyS') { this.openSub('8S'); return; }
       if (code === 'KeyD') { this.openSub('8D'); return; }
     }
 
-    // Nákup konkrétní položky v podmenu číslem 1..9 (a 0 pro Tempora X-1 v kategorii 4)
     const items = this.getSubItems(this.subMenu);
     const chosen = items.find(it => it.key === digit);
     if (chosen) chosen.action();
@@ -310,20 +299,20 @@ const ShopSystem = {
       return filterTeam([
         { key: 1, label: '[1] Kevlar Vest (Bez helmy) - $650', action: () => this.buyKevlar(false) },
         { key: 2, label: '[2] Kevlar + Helmet - $1000', action: () => this.buyKevlar(true) },
-        { key: 3, label: '[3] Flashbang - $200', action: () => this.buyWeapon('flash', false) },
-        { key: 4, label: '[4] HE Grenade - $300', action: () => this.buyWeapon('grenade', false) },
-        { key: 5, label: '[5] Smoke Grenade - $300', action: () => this.buyWeapon('smoke', false) },
+        { key: 3, label: '[3] Flashbang [Slot 4] - $200', action: () => this.buyWeapon('flash', false) },
+        { key: 4, label: '[4] HE Grenade [Slot 4] - $300', action: () => this.buyWeapon('grenade', false) },
+        { key: 5, label: '[5] Smoke Grenade [Slot 4] - $300', action: () => this.buyWeapon('smoke', false) },
         { key: 6, label: '[6] Defuse Kit - $400', team: 'CT', action: () => { if (window.buyDefuse) window.buyDefuse(); } },
         { key: 7, label: '[7] Night Vision [N] - $1250', action: () => this.buyEquipment('nvg') },
-        { key: 8, label: '[8] Medkit (+25 HP, max 1/kolo) [H] - $500', action: () => this.buyEquipment('medkit') },
-        { key: 9, label: '[9] Molotov / Incendiary - $500', action: () => this.buyWeapon('molotov', false) }
+        { key: 8, label: '[8] Medkit (+25 HP) [Slot 4] - $500', action: () => this.buyWeapon('medkit', true) },
+        { key: 9, label: '[9] Molotov / Incendiary [Slot 4] - $500', action: () => this.buyWeapon('molotov', false) }
       ]);
     }
     if (sub === '8A') {
       return [
-        { key: 1, label: '[1] Shockwave Grenade (Odhoz) - $450', action: () => this.buyWeapon('shockwave', false) },
-        { key: 2, label: '[2] Sonar Pulse (2,5m Skener) - $600', action: () => this.buyWeapon('sonar', false) },
-        { key: 3, label: '[3] Zero-G Grenade (Beztíže) - $700', action: () => this.buyWeapon('zerog', false) }
+        { key: 1, label: '[1] Shockwave Grenade [Slot 4] - $450', action: () => this.buyWeapon('shockwave', false) },
+        { key: 2, label: '[2] Sonar Pulse (2,5m Skener) [Slot 4] - $600', action: () => this.buyWeapon('sonar', false) },
+        { key: 3, label: '[3] Zero-G Grenade (Beztíže) [Slot 4] - $700', action: () => this.buyWeapon('zerog', false) }
       ];
     }
     if (sub === '8S') {
@@ -340,8 +329,8 @@ const ShopSystem = {
       return [
         { key: 1, label: '[1] Speed Boots (+15 % Rychlost) - $1400', action: () => this.buyEquipment('speedboots') },
         { key: 2, label: '[2] Gravity Coil (0.5x Gravitace) - $1600', action: () => this.buyEquipment('gravitycoil') },
-        { key: 3, label: '[3] Claymore Laser Mina [V] - $900', action: () => this.buyEquipment('claymore') },
-        { key: 4, label: '[4] FPV Kamikaze Dron [F] - $1800', action: () => this.buyEquipment('drone') }
+        { key: 3, label: '[3] Claymore Laser Mina [Slot 4] - $900', action: () => this.buyWeapon('claymore', true) },
+        { key: 4, label: '[4] FPV Kamikaze Dron [Slot 4] - $1800', action: () => this.buyWeapon('drone', true) }
       ];
     }
     return [];
